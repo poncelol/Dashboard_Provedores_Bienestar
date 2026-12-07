@@ -2126,10 +2126,27 @@ def hover_compra(x, con_prov):
             + f"<br>Presupuesto: {dinero(x.PEDIDO)}<br>Comprado: {dinero(x.SURTIDO)} · {pct_txt(x.PCT)}")
 
 
-def barras_compras(d, clave, color, con_prov):
-    """Por artículo: presupuesto (barra clara, atrás) y lo comprado (barra sólida, adelante), con el % comprado."""
-    etiquetas = unicas([corto(a.title(), 34) for a in d.ARTICULO])
-    hover = [hover_compra(x, con_prov) for x in d.itertuples()]
+def por_proveedor(x):
+    """Suma por proveedor los artículos de un grupo: presupuesto, comprado y cuántos artículos tienen compras."""
+    p = (x.assign(CON=x.SURTIDO > 0)
+         .groupby(["CVE", "PROV_CORTO", "PROVEEDOR"], as_index=False, dropna=False)
+         .agg(ARTS=("ART_ID", "size"), CON=("CON", "sum"), PEDIDO=("PEDIDO", "sum"), SURTIDO=("SURTIDO", "sum")))
+    p["PCT"] = (p.SURTIDO / p.PEDIDO).where(p.PEDIDO > 0)
+    return p
+
+
+def hover_proveedor(x):
+    return (f"<b>{escape(x.PROVEEDOR)}</b><br>CVE {escape(x.CVE)}"
+            f"<br>Artículos: {x.ARTS:,} · {int(x.CON):,} con compras"
+            f"<br>Presupuesto: {dinero(x.PEDIDO)}<br>Comprado: {dinero(x.SURTIDO)} · {pct_txt(x.PCT)}")
+
+
+def barras_compras(d, clave, color, con_prov, etiquetas=None, hover=None):
+    """Por artículo (o por proveedor, si se dan etiquetas y hover): presupuesto (barra clara, atrás) y lo comprado
+    (barra sólida, adelante), con el % comprado."""
+    if etiquetas is None:
+        etiquetas = unicas([corto(a.title(), 34) for a in d.ARTICULO])
+        hover = [hover_compra(x, con_prov) for x in d.itertuples()]
     tope = np.maximum(d.PEDIDO.to_numpy(), d.SURTIDO.to_numpy())
     fig = go.Figure()
     for nombre, col, c in [("Presupuesto", "PEDIDO", alfa(color, .22)), ("Comprado", "SURTIDO", color)]:
@@ -2281,12 +2298,62 @@ def secciones_compras(yo=None):
     seccion("Más y menos comprados por antigüedad", "Lo comprado de cada artículo frente a su presupuesto. A la "
             "izquierda, los que tienen menos de 1 año de alta; a la derecha, los que llevan más de 1 año.",
             "antiguedad")
-    orden = st.segmented_control("Orden", ["Más comprados", "Menos comprados"], default="Más comprados",
-                                 key=f"orden_compras_{yo or 'prog'}", label_visibility="collapsed") or "Más comprados"
+    c1, c2 = st.columns(2) if con_prov else (st.container(), None)
+    with c1:
+        orden = st.segmented_control("Orden", ["Más comprados", "Menos comprados"], default="Más comprados",
+                                     key=f"orden_compras_{yo or 'prog'}",
+                                     label_visibility="collapsed") or "Más comprados"
+    vista = "Por artículo"
+    if con_prov:
+        with c2:
+            vista = st.segmented_control("Ver", ["Por artículo", "Por proveedor"], default="Por artículo",
+                                         key="vista_compras_prog", label_visibility="collapsed") or "Por artículo"
     mas = orden == "Más comprados"
     n_top = 15
     a, b = st.columns(2, gap="medium")
-    for col_, g, k in [(a, NUEVOS, "nuevos"), (b, ANTIGUOS, "antiguos")]:
+    if vista == "Por proveedor":
+        for col_, g, k in [(a, NUEVOS, "nuevos"), (b, ANTIGUOS, "antiguos")]:
+            todos = por_proveedor(d[d.GRUPO == g])
+            x = todos[todos.SURTIDO > 0].sort_values("SURTIDO", ascending=not mas)
+            with col_, tarjeta(f"{g} de alta · proveedores {orden.lower()}", f"cpp_{k}",
+                               f"Los {min(n_top, len(x))} proveedores {orden.lower()} con artículos de este grupo. "
+                               f"Barra clara = presupuesto; sólida = comprado.",
+                               extra=[f"{len(todos):,} proveedores", f"{len(x):,} con compras"]):
+                if x.empty:
+                    md(f'<div class="lb-mas">{svg("ok", 16)}No hay proveedores con compras en este grupo.</div>')
+                    continue
+                top = x.head(n_top)
+                barras_compras(top, f"g_cpp_{k}", color_grupo(g), con_prov,
+                               etiquetas=unicas([f"{corto(p, 26)} · {int(n):,} art." for p, n in
+                                                 zip(top.PROV_CORTO, top.ARTS)]),
+                               hover=[hover_proveedor(r_) for r_ in top.itertuples()])
+                if mas and x.SURTIDO.sum():
+                    guia(f"Estos {len(top)} proveedores concentran <b>{pct_txt(top.SURTIDO.sum() / x.SURTIDO.sum(), 0)}"
+                         f"</b> de lo comprado en el grupo ({dinero_corto(top.SURTIDO.sum())} de "
+                         f"{dinero_corto(x.SURTIDO.sum())}).")
+                elif not mas:
+                    guia("Solo cuentan los proveedores con alguna compra en este grupo.")
+        tot_p = por_proveedor(d).sort_values("SURTIDO", ascending=False)
+        por_g = {g: por_proveedor(d[d.GRUPO == g]).set_index("CVE") for g in (NUEVOS, ANTIGUOS)}
+        with tarjeta("Todos los proveedores por antigüedad", "cpp_tabla",
+                     "Cuántos artículos tiene cada proveedor con menos y con más de 1 año de alta, y cuánto se "
+                     "compró de cada grupo.", extra=f"{len(tot_p):,} proveedores"):
+            filas = []
+            for r_ in tot_p.itertuples():
+                celdas = [f"{escape(r_.PROVEEDOR)}<small>CVE {escape(r_.CVE)}</small>"]
+                for g in (NUEVOS, ANTIGUOS):
+                    pg = por_g[g]
+                    if r_.CVE in pg.index:
+                        x = pg.loc[r_.CVE]
+                        celdas.append(f"{int(x.ARTS):,} art.<small>{dinero_corto(x.SURTIDO)} · "
+                                      f"{pct_txt(x.PCT, 0)}</small>")
+                    else:
+                        celdas.append("–")
+                celdas.append(f"{dinero(r_.SURTIDO)}<small>{pct_txt(r_.PCT, 0)} del presupuesto</small>")
+                filas.append(celdas)
+            tabla(["Proveedor", NUEVOS, ANTIGUOS, "Comprado total"], filas, numericas=(1, 2, 3), alto=420,
+                  buscar="Buscar proveedor o clave…")
+    for col_, g, k in ([] if vista == "Por proveedor" else [(a, NUEVOS, "nuevos"), (b, ANTIGUOS, "antiguos")]):
         x = d[(d.GRUPO == g) & (d.SURTIDO > 0)].sort_values("SURTIDO", ascending=not mas)
         with col_, tarjeta(f"{g} de alta · {orden.lower()}", f"cp_{k}",
                            f"Los {min(n_top, len(x))} {orden.lower()} de este grupo. Barra clara = presupuesto; "
