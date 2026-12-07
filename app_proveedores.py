@@ -689,6 +689,22 @@ details.kpi-det .nombres::-webkit-scrollbar-thumb { background: var(--borde); bo
 .chip.bajo { color: var(--ok); border-color: rgb(62 201 114 / .5); background: rgb(62 201 114 / .1); }
 .chip.medio { color: var(--oro); border-color: rgb(188 149 92 / .55); background: rgb(188 149 92 / .1); }
 .chip.alto { color: var(--alerta); border-color: rgb(230 57 57 / .45); background: rgb(230 57 57 / .08); }
+/* Tabla agrupada por proveedor: encabezado de cada proveedor y sus artículos debajo, con una guía a la izquierda */
+.tabla.agrupada tr.prov-fila td { background: rgb(var(--acento-rgb) / .07); border-top: 10px solid var(--card);
+  border-bottom: 1px solid rgb(var(--acento-rgb) / .18); padding: 10px 10px; }
+.tabla.agrupada tr.prov-fila td:first-child { border-radius: 8px 0 0 8px; }
+.tabla.agrupada tr.prov-fila td:last-child { border-radius: 0 8px 8px 0; }
+.tabla.agrupada tr.prov-fila:first-child td { border-top: none; }
+.tabla.agrupada .pv { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.tabla.agrupada .pv-ico { width: 28px; height: 28px; border-radius: 8px; display: grid; place-items: center;
+  background: var(--acento); color: #fff; flex-shrink: 0; }
+.tabla.agrupada .pv-nom { margin-right: 4px; min-width: 0; }
+.tabla.agrupada .pv-nom b, .tabla.agrupada tr.prov-fila td.num b { color: var(--texto); font-size: .92rem; }
+.tabla.agrupada .pv-n { font-size: .74rem; font-weight: 700; color: #fff; background: var(--acento);
+  border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+.tabla.agrupada tr.art-fila td:first-child { position: relative; padding-left: 28px; }
+.tabla.agrupada tr.art-fila td:first-child::before { content: ""; position: absolute; left: 14px; top: 0; bottom: 0;
+  border-left: 2px solid rgb(var(--acento-rgb) / .25); }
 
 /* Ranking: lugar, selector de indicador y tarjetas de posición */
 .lugar { display: inline-grid; place-items: center; min-width: 34px; height: 24px; border-radius: 999px; padding: 0 7px;
@@ -972,7 +988,8 @@ BUSCADOR_JS = r"""<script>
       const texto = norm(r.textContent + " " + (r.dataset.busca || ""));
       const ok = palabras.every(p => texto.includes(p));
       r.hidden = !ok || (!q && r.dataset.extra !== undefined);
-      n += ok;
+      // Los encabezados de proveedor (tabla agrupada) se muestran, pero no cuentan como resultado
+      n += ok && !r.classList.contains("prov-fila");
     });
     caja_b.querySelector(".vacio").hidden = n > 0;
     caja_b.querySelector(".buscador .cuenta").textContent = q ? n.toLocaleString("es-MX") + " de " + caja_b.dataset.total : "";
@@ -2198,6 +2215,62 @@ def chip_estado(e):
     return f'<span class="chip {clase}">{escape(e)}</span>'
 
 
+# Motivo de un artículo sin compras -> color del tema
+COLORES_MOTIVO = {"Sin pedido": "oro", "Pedido sin surtir": "alerta", "Sin registro": "tenue"}
+
+
+def grafica_sin_proveedor(lista, top, clave):
+    """Barras horizontales apiladas: artículos sin compras de cada proveedor, divididos por motivo."""
+    etiquetas = unicas([corto(p, 28) for p in top.PROV_CORTO])
+    fig = go.Figure()
+    for e, c in COLORES_MOTIVO.items():
+        vals = [int(((lista.CVE == cve) & (lista.ESTADO == e)).sum()) for cve in top.CVE]
+        if sum(vals):
+            fig.add_trace(go.Bar(y=etiquetas, x=vals, name=e, orientation="h", marker_color=T[c],
+                                 customdata=list(top.PROV_CORTO),
+                                 hovertemplate="<b>%{customdata}</b><br>" + e + ": %{x:,} artículos<extra></extra>"))
+    fig.add_trace(go.Scatter(y=etiquetas, x=list(top.n), mode="text", textposition="middle right",
+                             text=[f"  {n:,}" for n in top.n], showlegend=False, hoverinfo="skip",
+                             textfont=dict(color=T["texto"], size=12)))
+    estilo(fig, max(260, 30 * len(top) + 80), leyenda=True)
+    fig.update_layout(barmode="stack", bargap=.3, margin=dict(t=4, b=40, r=8), legend=dict(y=-0.04))
+    fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", tickfont=dict(size=11, color=T["texto2"]))
+    fig.update_xaxes(visible=False, range=[0, max(top.n.max(), 1) * 1.18])
+    mostrar(fig, clave)
+
+
+def tabla_sin_por_proveedor(lista, prov_n):
+    """Tabla agrupada: un renglón de encabezado por proveedor (con cuántos artículos tiene por motivo y su
+    presupuesto) y debajo sus artículos. El buscador encuentra al proveedor por cualquiera de sus artículos y a cada
+    artículo por el nombre de su proveedor, así siempre se ven juntos."""
+    filas = []
+    for p in prov_n.itertuples():
+        arts = lista[lista.CVE == p.CVE].sort_values(["FECHA_ALTA", "ARTICULO"], ascending=[False, True])
+        x0 = arts.iloc[0]
+        chips = "".join(f'<span class="chip {clase}">{n:,} {e.lower()}</span>'
+                        for e, clase in [("Sin pedido", "medio"), ("Pedido sin surtir", "alto"), ("Sin registro", "")]
+                        if (n := int((arts.ESTADO == e).sum())))
+        busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA}" for a in arts.itertuples())
+        filas.append(
+            f'<tr class="prov-fila" data-busca="{escape(busca_p)}"><td colspan="3"><div class="pv">'
+            f'<span class="pv-ico">{svg("proveedor", 15)}</span><div class="pv-nom"><b>{escape(p.PROV_CORTO)}</b>'
+            f'<small>{escape(x0.PROVEEDOR)} · CVE {escape(p.CVE)}</small></div>'
+            f'<span class="pv-n">{p.n:,} art.</span>{chips}</div></td>'
+            f'<td class="num"><b>{dinero(arts.PEDIDO.sum())}</b><small>presupuesto</small></td></tr>')
+        busca_a = escape(f"{x0.PROV_CORTO} {x0.PROVEEDOR} CVE {p.CVE}")
+        filas += [f'<tr class="art-fila" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA}")}">'
+                  f'<td class="fuerte">{escape(a.ARTICULO)}<small>ART. {escape(a.ART_ID)} · {escape(a.PRODUCTO)}'
+                  f'</small></td><td>{fecha_corta(a.FECHA_ALTA)}<small>{antiguedad_txt(a.DIAS)}</small></td>'
+                  f'<td>{chip_estado(a.ESTADO)}</td><td class="num">{dinero(a.PEDIDO)}</td></tr>'
+                  for a in arts.itertuples()]
+    filas.append('<tr class="vacio" hidden><td colspan="4">Sin coincidencias.</td></tr>')
+    md(f'<div class="buscable tabla-busca" data-total="{len(lista):,}">'
+       f'{buscador("Buscar proveedor, clave o artículo…")}'
+       f'<div class="tabla-wrap scroll" style="max-height:560px"><table class="tabla agrupada"><thead><tr>'
+       f'<th>Artículo</th><th>Alta</th><th>Motivo</th><th class="num">Presupuesto</th></tr></thead>'
+       f'<tbody>{"".join(filas)}</tbody></table></div></div>')
+
+
 @st.cache_data(show_spinner=False)
 def excel_altas(d: pd.DataFrame) -> bytes:
     """Excel para descargar: cada artículo con su fecha de alta, antigüedad, presupuesto y lo comprado."""
@@ -2312,58 +2385,55 @@ def secciones_compras(yo=None):
         with tarjeta("Sin compras", "sc_vacio"):
             md(f'<div class="lb-mas">{svg("ok", 16)}Todos {quien} registran compras.</div>')
         return
+    # Botones arriba de las dos tarjetas: antigüedad y (en la vista general) por artículo o por proveedor
+    gs = grupos_de(sin)
+    cuenta = {g: int((sin.GRUPO == g).sum()) for g in gs}
+    c1, c2 = st.columns([3, 2], vertical_alignment="center") if con_prov else (st.container(), None)
+    grupo = c1.segmented_control("Antigüedad", gs, default=gs[0], key=f"sc_grupo_{yo or 'prog'}",
+                                 format_func=lambda g: f"{g} ({cuenta[g]:,})",
+                                 label_visibility="collapsed") or gs[0]
+    ver = (c2.segmented_control("Ver", ["Por artículo", "Por proveedor"], default="Por proveedor",
+                                key="sc_ver_prog", label_visibility="collapsed") or "Por proveedor"
+           if con_prov else "Por artículo")
+    lista = sin[sin.GRUPO == grupo]
+    por_prov = ver == "Por proveedor"
+    if por_prov:
+        prov_n = (lista.groupby(["CVE", "PROV_CORTO"]).size().rename("n").reset_index()
+                  .sort_values(["n", "PROV_CORTO"], ascending=[False, True]))
     a, b = st.columns([2, 3], gap="medium")
     with a:
-        with tarjeta("Por antigüedad y motivo", "sc_graf", extra=f"{len(sin):,} artículos"):
-            gs = grupos_de(sin)
-            fig = go.Figure()
-            for e, c in [("Sin pedido", T["oro"]), ("Pedido sin surtir", T["alerta"]), ("Sin registro", T["tenue"])]:
-                vals = [int(((sin.GRUPO == g) & (sin.ESTADO == e)).sum()) for g in gs]
-                if sum(vals):
-                    fig.add_trace(go.Bar(x=gs, y=vals, name=e, marker_color=c, text=[f"{v:,}" if v else "" for v in vals],
-                                         textposition="inside", textfont=dict(color="#fff", size=12),
-                                         hovertemplate="<b>%{x}</b><br>" + e + ": %{y:,} artículos<extra></extra>"))
-            estilo(fig, 320, leyenda=True)
-            fig.update_layout(barmode="stack", bargap=.45, margin=dict(t=10, b=40))
-            fig.update_yaxes(visible=False)
-            fig.update_xaxes(tickfont=dict(color=T["texto2"], size=12), gridcolor="rgba(0,0,0,0)")
-            mostrar(fig, "g_sc_graf")
-            guia("<b>Sin pedido</b>: no se pidió. <b>Pedido sin surtir</b>: se pidió y no llegó por existencias. "
-                 "<b>Sin registro</b>: no aparece en el reporte de importes.")
+        if por_prov:
+            top = prov_n.head(12)
+            with tarjeta(f"Proveedores con más artículos sin compras", "sc_graf_p",
+                         f"{grupo} de alta · por motivo.", extra=f"{len(prov_n):,} proveedores"):
+                grafica_sin_proveedor(lista, top, "g_sc_graf_p")
+                if len(prov_n) > len(top):
+                    guia(f"Se muestran los {len(top)} con más artículos; la lista de la derecha tiene a los "
+                         f"{len(prov_n)}.")
+        else:
+            with tarjeta("Por antigüedad y motivo", "sc_graf", extra=f"{len(sin):,} artículos"):
+                fig = go.Figure()
+                for e, c in COLORES_MOTIVO.items():
+                    vals = [int(((sin.GRUPO == g) & (sin.ESTADO == e)).sum()) for g in gs]
+                    if sum(vals):
+                        fig.add_trace(go.Bar(x=gs, y=vals, name=e, marker_color=T[c],
+                                             text=[f"{v:,}" if v else "" for v in vals],
+                                             textposition="inside", textfont=dict(color="#fff", size=12),
+                                             hovertemplate="<b>%{x}</b><br>" + e + ": %{y:,} artículos<extra></extra>"))
+                estilo(fig, 320, leyenda=True)
+                fig.update_layout(barmode="stack", bargap=.45, margin=dict(t=10, b=40))
+                fig.update_yaxes(visible=False)
+                fig.update_xaxes(tickfont=dict(color=T["texto2"], size=12), gridcolor="rgba(0,0,0,0)")
+                mostrar(fig, "g_sc_graf")
+        guia("<b>Sin pedido</b>: no se pidió. <b>Pedido sin surtir</b>: se pidió y no llegó por existencias. "
+             "<b>Sin registro</b>: no aparece en el reporte de importes.")
     with b:
-        # Botones para ver por separado los de menos de 1 año y los de más de 1 año
-        gs = grupos_de(sin)
-        cuenta = {g: int((sin.GRUPO == g).sum()) for g in gs}
-        c1, c2 = st.columns([3, 2], vertical_alignment="center") if con_prov else (st.container(), None)
-        grupo = c1.segmented_control("Antigüedad", gs, default=gs[0], key=f"sc_grupo_{yo or 'prog'}",
-                                     format_func=lambda g: f"{g} ({cuenta[g]:,})",
-                                     label_visibility="collapsed") or gs[0]
-        # En la vista general, también se pueden ver agrupados por proveedor
-        ver = (c2.segmented_control("Ver", ["Por artículo", "Por proveedor"], default="Por artículo",
-                                    key="sc_ver_prog", label_visibility="collapsed") or "Por artículo"
-               if con_prov else "Por artículo")
-        lista = sin[sin.GRUPO == grupo]
-        if ver == "Por proveedor":
-            motivos = ["Sin pedido", "Pedido sin surtir", "Sin registro"]
-            por_p = (lista.groupby(["CVE", "PROVEEDOR"])
-                     .agg(n=("ART_ID", "size"), pedido=("PEDIDO", "sum"),
-                          arts=("ARTICULO", lambda s_: " | ".join(s_)),
-                          ids=("ART_ID", lambda s_: " ".join(s_)))
-                     .join(lista.pivot_table(index=["CVE", "PROVEEDOR"], columns="ESTADO", values="ART_ID",
-                                             aggfunc="size", fill_value=0)
-                           .reindex(columns=motivos, fill_value=0).set_axis(["m0", "m1", "m2"], axis=1))
-                     .reset_index().sort_values(["n", "PROVEEDOR"], ascending=[False, True]))
-            with tarjeta(f"Proveedores con artículos sin compras · {grupo.lower()}", "sc_tabla_p",
-                         "Cuántos artículos sin compras tiene cada proveedor y por qué motivo. De más a menos.",
-                         extra=[f"{len(por_p):,} proveedores", f"{len(lista):,} artículos"]):
-                filas = [[f"{escape(x.PROVEEDOR)}<small>CVE {escape(x.CVE)}</small>", f"{x.n:,}"]
-                         + [f"{int(v):,}" if v else "–" for v in (x.m0, x.m1, x.m2)]
-                         + [dinero(x.pedido)] for x in por_p.itertuples()]
-                tabla(["Proveedor", "Artículos", *motivos, "Presupuesto"], filas, numericas=(1, 2, 3, 4, 5),
-                      alto=420, buscar="Buscar proveedor, clave o artículo…",
-                      busca_extra=[f"{x.arts} {x.ids}" for x in por_p.itertuples()])
-                guia("Busca un artículo para ver de qué proveedor es. Cambia a <b>Por artículo</b> para ver el "
-                     "listado completo.")
+        if por_prov:
+            with tarjeta(f"Artículos sin compras por proveedor · {grupo.lower()}", "sc_tabla_p",
+                         "Cada proveedor con sus artículos debajo, del que tiene más al que tiene menos. Busca un "
+                         "proveedor para ver solo los suyos, o un artículo para ver de quién es.",
+                         extra=[f"{len(prov_n):,} proveedores", f"{len(lista):,} artículos"]):
+                tabla_sin_por_proveedor(lista, prov_n)
             return
         with tarjeta(f"Artículos sin compras · {grupo.lower()}", "sc_tabla", "Los más recientes primero.",
                      extra=f"{len(lista):,} artículos"):
