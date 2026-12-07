@@ -2280,14 +2280,14 @@ def tabla_sin_por_proveedor(lista, prov_n):
                         if (n := int((arts.ESTADO == e).sum())))
         busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA}" for a in arts.itertuples())
         filas.append(
-            f'<tr class="prov-fila" data-busca="{escape(busca_p)}" title="Clic para ocultar o mostrar sus artículos">'
+            f'<tr class="prov-fila cerrado" data-busca="{escape(busca_p)}" title="Clic para ocultar o mostrar sus artículos">'
             f'<td colspan="3"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
             f'<span class="pv-ico">{svg("proveedor", 15)}</span><div class="pv-nom"><b>{escape(p.PROV_CORTO)}</b>'
             f'<small>{escape(x0.PROVEEDOR)} · CVE {escape(p.CVE)}</small></div>'
             f'<span class="pv-n">{p.n:,} art.</span>{chips}</div></td>'
             f'<td class="num"><b>{dinero(arts.PEDIDO.sum())}</b><small>presupuesto</small></td></tr>')
         busca_a = escape(f"{x0.PROV_CORTO} {x0.PROVEEDOR} CVE {p.CVE}")
-        filas += [f'<tr class="art-fila" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA}")}">'
+        filas += [f'<tr class="art-fila plegado" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA}")}">'
                   f'<td class="fuerte">{escape(a.ARTICULO)}<small>ART. {escape(a.ART_ID)} · {escape(a.PRODUCTO)}'
                   f'</small></td><td>{fecha_corta(a.FECHA_ALTA)}<small>{antiguedad_txt(a.DIAS)}</small></td>'
                   f'<td>{chip_estado(a.ESTADO)}</td><td class="num">{dinero(a.PEDIDO)}</td></tr>'
@@ -2296,7 +2296,7 @@ def tabla_sin_por_proveedor(lista, prov_n):
     md(f'<div class="buscable tabla-busca" data-total="{len(lista):,}">'
        f'{buscador("Buscar proveedor, clave o artículo…")}'
        f'<div class="plegar-barra"><span>Haz clic en un proveedor para ocultar o mostrar sus artículos.</span>'
-       f'<button type="button" class="plegar-todos">Ocultar todos los artículos</button></div>'
+       f'<button type="button" class="plegar-todos" data-estado="cerrado">Mostrar todos los artículos</button></div>'
        f'<div class="tabla-wrap scroll" style="max-height:560px"><table class="tabla agrupada"><thead><tr>'
        f'<th>Artículo</th><th>Alta</th><th>Motivo</th><th class="num">Presupuesto</th></tr></thead>'
        f'<tbody>{"".join(filas)}</tbody></table></div></div>')
