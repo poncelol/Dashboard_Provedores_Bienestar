@@ -702,6 +702,18 @@ details.kpi-det .nombres::-webkit-scrollbar-thumb { background: var(--borde); bo
 .tabla.agrupada .pv-nom b, .tabla.agrupada tr.prov-fila td.num b { color: var(--texto); font-size: .92rem; }
 .tabla.agrupada .pv-n { font-size: .74rem; font-weight: 700; color: #fff; background: var(--acento);
   border-radius: 999px; padding: 2px 10px; white-space: nowrap; }
+/* Clic en un proveedor: oculta o muestra sus artículos (al buscar se ven todos los que coinciden) */
+.tabla.agrupada tr.prov-fila { cursor: pointer; user-select: none; }
+.tabla.agrupada tr.prov-fila:hover td { background: rgb(var(--acento-rgb) / .13); }
+.tabla.agrupada .pv-flecha { display: grid; color: var(--acento); transition: transform .2s; }
+.tabla.agrupada tr.prov-fila.cerrado .pv-flecha { transform: rotate(-90deg); }
+.tabla.agrupada tr.art-fila.plegado { display: none; }
+.buscable.buscando .tabla.agrupada tr.art-fila.plegado:not([hidden]) { display: table-row; }
+.plegar-barra { display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap;
+  margin: -2px 0 10px 0; font-size: .78rem; color: var(--tenue); }
+.plegar-todos { font: inherit; font-size: .76rem; font-weight: 600; color: var(--acento); background: transparent;
+  border: 1px solid rgb(var(--acento-rgb) / .35); border-radius: 999px; padding: 3px 12px; cursor: pointer; }
+.plegar-todos:hover { background: rgb(var(--acento-rgb) / .1); }
 .tabla.agrupada tr.art-fila td:first-child { position: relative; padding-left: 28px; }
 .tabla.agrupada tr.art-fila td:first-child::before { content: ""; position: absolute; left: 14px; top: 0; bottom: 0;
   border-left: 2px solid rgb(var(--acento-rgb) / .25); }
@@ -954,6 +966,21 @@ BUSCADOR_JS = r"""<script>
       if (acc.dataset.acc === "menos") cab.scrollIntoView({block: "nearest"});
     }
   });
+  // Tabla agrupada por proveedor: clic en el proveedor oculta o muestra sus artículos; el botón, los de todos
+  const plegar = (fila, cerrar) => {
+    fila.classList.toggle("cerrado", cerrar);
+    for (let r = fila.nextElementSibling; r && !r.classList.contains("prov-fila"); r = r.nextElementSibling)
+      if (r.classList.contains("art-fila")) r.classList.toggle("plegado", cerrar);
+  };
+  escuchar("click", e => {
+    const t = e.target.closest && e.target.closest(".tabla.agrupada tr.prov-fila, .plegar-todos");
+    if (!t) return;
+    if (t.classList.contains("prov-fila")) { plegar(t, !t.classList.contains("cerrado")); return; }
+    const cerrar = t.dataset.estado !== "cerrado";
+    t.closest(".buscable").querySelectorAll("tr.prov-fila").forEach(f => plegar(f, cerrar));
+    t.dataset.estado = cerrar ? "cerrado" : "";
+    t.textContent = cerrar ? "Mostrar todos los artículos" : "Ocultar todos los artículos";
+  });
   escuchar("keydown", e => {
     const caja = entrada(e), lista = caja && caja.parentElement.querySelector(".sugerencias");
     if (caja && e.key === "Escape" && (!lista || lista.hidden) && caja.value) {
@@ -982,6 +1009,7 @@ BUSCADOR_JS = r"""<script>
     if (!caja) return;
     if (e.isTrusted) sugerir(caja);
     const caja_b = caja.closest(".buscable"), q = norm(caja.value), palabras = q.split(/\s+/).filter(Boolean);
+    caja_b.classList.toggle("buscando", !!q);
     let n = 0;
     caja_b.querySelectorAll(".nombres li:not(.vacio), tbody tr:not(.vacio)").forEach(r => {
       // Texto visible del renglón más el texto oculto data-busca; cada palabra debe aparecer en algún lado
@@ -2252,7 +2280,8 @@ def tabla_sin_por_proveedor(lista, prov_n):
                         if (n := int((arts.ESTADO == e).sum())))
         busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA}" for a in arts.itertuples())
         filas.append(
-            f'<tr class="prov-fila" data-busca="{escape(busca_p)}"><td colspan="3"><div class="pv">'
+            f'<tr class="prov-fila" data-busca="{escape(busca_p)}" title="Clic para ocultar o mostrar sus artículos">'
+            f'<td colspan="3"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
             f'<span class="pv-ico">{svg("proveedor", 15)}</span><div class="pv-nom"><b>{escape(p.PROV_CORTO)}</b>'
             f'<small>{escape(x0.PROVEEDOR)} · CVE {escape(p.CVE)}</small></div>'
             f'<span class="pv-n">{p.n:,} art.</span>{chips}</div></td>'
@@ -2266,6 +2295,8 @@ def tabla_sin_por_proveedor(lista, prov_n):
     filas.append('<tr class="vacio" hidden><td colspan="4">Sin coincidencias.</td></tr>')
     md(f'<div class="buscable tabla-busca" data-total="{len(lista):,}">'
        f'{buscador("Buscar proveedor, clave o artículo…")}'
+       f'<div class="plegar-barra"><span>Haz clic en un proveedor para ocultar o mostrar sus artículos.</span>'
+       f'<button type="button" class="plegar-todos">Ocultar todos los artículos</button></div>'
        f'<div class="tabla-wrap scroll" style="max-height:560px"><table class="tabla agrupada"><thead><tr>'
        f'<th>Artículo</th><th>Alta</th><th>Motivo</th><th class="num">Presupuesto</th></tr></thead>'
        f'<tbody>{"".join(filas)}</tbody></table></div></div>')
