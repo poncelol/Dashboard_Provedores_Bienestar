@@ -8,3 +8,8 @@ __pycache__/
 
 # Lista de códigos para entregar a los proveedores
 codigos_proveedores.csv
+
+# Automatización: dirección del Excel, registro y respaldos (solo en esta PC)
+automatizacion/config.json
+automatizacion/registro.log
+automatizacion/respaldos/
