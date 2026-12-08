@@ -1,8 +1,8 @@
 ﻿<#
   Se corre UNA vez. Convierte el Excel "ARTICULOS VIGENTES" de OneDrive para que se pueda actualizar solo:
     1. Guarda un respaldo en automatizacion\respaldos.
-    2. Agrega la hoja "TD Compras": tabla dinámica del cubo COMPRAS (AÑO 2026; CLAVE MOVIMIENTO -1 = pedido, 26 = surtido)
-       con las mismas columnas que tenía Hoja2.
+    2. Agrega la hoja "TD Compras": tabla dinámica del cubo COMPRAS con los filtros de $Filtros en comun.ps1
+       (los del reporte COMPRAS MENSUALES UO) y las mismas columnas que tenía Hoja2.
     3. Cambia Hoja1 columnas M y N a SUMIFS sobre esa tabla (conserva el filtro que tenga Hoja1).
     4. Quita la Hoja2 estática (el tablero elegiría la hoja con más artículos y podría tomar datos viejos).
     5. Guarda en el mismo lugar de OneDrive: el vínculo del tablero no cambia.
@@ -31,6 +31,7 @@ try {
     Write-Output "Archivo: $Url"
 
     $wb = $xl.Workbooks.Open($Url, 0, $false)
+    try { $wb.AutoSaveOn = $false } catch {}   # que OneDrive no guarde nada antes de validar
     if ($wb.ReadOnly) { throw 'El archivo se abrió solo lectura (¿alguien lo tiene abierto?)' }
     foreach ($h in $wb.Worksheets) { if ($h.Name -eq $Script:HojaTD) { throw "El archivo ya tiene la hoja '$($Script:HojaTD)': ya estaba preparado." } }
 
@@ -57,10 +58,8 @@ try {
     $pt.CubeFields.Item($M).Orientation = 3
     $pt.ManualUpdate = $false
     $pt.ManualUpdate = $true
-    $pt.CubeFields.Item($H).EnableMultiplePageItems = $true
-    $pt.PivotFields("$H.[ANIO]").VisibleItemsList = @("$H.[ANIO].&[$Anio]")
-    $pt.CubeFields.Item($M).EnableMultiplePageItems = $true
-    $pt.PivotFields("$M.[CLAVE MOVIMIENTO]").VisibleItemsList = @("$M.&[-1.]", "$M.&[2.6E1]")
+    $omitidos = Aplicar-Filtros $pt $Anio
+    if ($omitidos) { Write-Output ("Filtros sin datos en el cubo (omitidos): " + ($omitidos -join ', ')) }
     $pt.RowAxisLayout(1)
     $pt.RepeatAllLabels(2)
     $rf = $pt.RowFields(); for ($i = 1; $i -le $rf.Count; $i++) { Quitar-Subtotal $rf.Item($i) }

@@ -10,6 +10,52 @@ $Script:ConexionCubo = 'OLEDB;Provider=MSOLAP.8;Integrated Security=SSPI;Persist
 $Script:HojaTD    = 'TD Compras'
 $Script:NombreTD  = 'TD Compras Diarias'
 
+# Filtros de la tabla dinámica: los mismos del reporte "COMPRAS MENSUALES UO" (cubo COMPRAS MENSUAL, mismos datos que COMPRAS).
+# Claves de miembro tal como las nombra el cubo (los movimientos van como número decimal: 26 -> 2.6E1).
+$Script:Filtros = [ordered]@{
+    '[Organizacion].[CORPORATIVO - ALMACEN].[CORPORATIVO]'             = @('2')                              # DICONSA nueva estructura
+    '[Tipo Inventario].[PROGRAMA - TIPO INVENTARIO].[PROGRAMA]'        = @('1.')                             # Programa de Abasto Rural
+    '[Tipo Inventario].[CLAVE TIPO INVENTARIO].[CLAVE TIPO INVENTARIO]' = @('1', '6', '57', '75', '301', '302')
+    '[Movimiento].[CLAVE MOVIMIENTO].[CLAVE MOVIMIENTO]'               = @('-1.', '2.6E1', '1.51E2', '1.52E2') # -1 pedido, 26 surtido
+}
+
+function Aplicar-Filtros($pt, [string]$Anio = '2026') {
+    # Pone cada filtro de $Script:Filtros (y el año) como filtro de página con varios elementos.
+    # Un elemento que el cubo no tenga (p. ej. un tipo de inventario sin datos) se omite en lugar de fallar.
+    $todos = [ordered]@{ '[Tiempo].[AÑO - MES].[ANIO]' = @($Anio) }
+    foreach ($k in $Script:Filtros.Keys) { $todos[$k] = $Script:Filtros[$k] }
+    $omitidos = @()
+    # Primero se agregan todos como filtro de página y se deja que la tabla se acomode; luego se eligen elementos.
+    $pt.ManualUpdate = $true
+    foreach ($nivel in $todos.Keys) {
+        $cf = $pt.CubeFields.Item($nivel.Substring(0, $nivel.LastIndexOf('.[')))
+        if ($cf.Orientation -ne 3) { $cf.Orientation = 3 }
+    }
+    $pt.ManualUpdate = $false
+    # Con la tabla en pausa Excel no deja activar "varios elementos": se hace con la tabla activa.
+    foreach ($nivel in $todos.Keys) {
+        $cf = $pt.CubeFields.Item($nivel.Substring(0, $nivel.LastIndexOf('.[')))
+        if (-not $cf.EnableMultiplePageItems) { $cf.EnableMultiplePageItems = $true }
+    }
+    foreach ($nivel in $todos.Keys) {
+        $pf = $pt.PivotFields($nivel)
+        # Jerarquía de un solo nivel ([Dim].[X].[X]): el miembro es [Dim].[X].&[k]; en jerarquías de usuario lleva el nivel.
+        $jer = $nivel.Substring(0, $nivel.LastIndexOf('.['))
+        $base = if ($jer.EndsWith($nivel.Substring($nivel.LastIndexOf('.[') + 1))) { $jer } else { $nivel }
+        $miembros = @($todos[$nivel] | ForEach-Object { "$base.&[$_]" })
+        try { $pf.VisibleItemsList = $miembros }
+        catch {
+            $primero = $_.Exception.Message
+            $ok = @()
+            foreach ($m in $miembros) { try { $pf.VisibleItemsList = @($m); $ok += $m } catch { $omitidos += $m } }
+            if (-not $ok) { throw "No pude aplicar el filtro $nivel ($primero)" }
+            $pf.VisibleItemsList = $ok
+        }
+    }
+    $pt.ManualUpdate = $false
+    return $omitidos
+}
+
 function Escribir-Registro([string]$Texto) {
     $linea = "{0:yyyy-MM-dd HH:mm:ss}  {1}" -f (Get-Date), $Texto
     Add-Content -Path $Script:Registro -Value $linea -Encoding UTF8

@@ -18,6 +18,7 @@ $xl = $null; $wb = $null; $codigo = 1
 try {
     $xl = Nuevo-Excel
     $wb = $xl.Workbooks.Open($Url, 0, $false)
+    try { $wb.AutoSaveOn = $false } catch {}   # que OneDrive no guarde nada antes de validar
     if ($wb.ReadOnly) { throw 'el archivo se abrió solo lectura (¿lo tiene alguien bloqueado?)' }
     $ws = $null; foreach ($h in $wb.Worksheets) { if ($h.Name -eq $Script:HojaTD) { $ws = $h } }
     if (-not $ws) { throw "no existe la hoja '$($Script:HojaTD)'. Corre primero preparar_excel.ps1" }
