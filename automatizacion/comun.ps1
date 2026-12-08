@@ -15,8 +15,10 @@ $Script:NombreTD  = 'TD Compras Diarias'
 $Script:Filtros = [ordered]@{
     '[Organizacion].[CORPORATIVO - ALMACEN].[CORPORATIVO]'             = @('2')                              # DICONSA nueva estructura
     '[Tipo Inventario].[PROGRAMA - TIPO INVENTARIO].[PROGRAMA]'        = @('1.')                             # Programa de Abasto Rural
+    # 57 se queda: ahí entra casi la mitad del surtido de lo pedido en tipo 1
     '[Tipo Inventario].[CLAVE TIPO INVENTARIO].[CLAVE TIPO INVENTARIO]' = @('1', '6', '57', '75', '301', '302')
-    '[Movimiento].[CLAVE MOVIMIENTO].[CLAVE MOVIMIENTO]'               = @('-1.', '2.6E1', '1.51E2', '1.52E2') # -1 pedido, 26 surtido
+    # -1 pedido, 26 surtido, 76 devoluciones (restan al surtido), 151 y 152
+    '[Movimiento].[CLAVE MOVIMIENTO].[CLAVE MOVIMIENTO]'               = @('-1.', '2.6E1', '7.6E1', '1.51E2', '1.52E2')
 }
 
 function Aplicar-Filtros($pt, [string]$Anio = '2026') {

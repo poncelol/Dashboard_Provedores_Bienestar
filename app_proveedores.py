@@ -383,8 +383,10 @@ def leer_extra(contenido: bytes):
                         "ART_ID": clave_texto(cuerpo.iloc[:, c_id]).values,
                         "PEDIDO": pd.to_numeric(cuerpo.iloc[:, fila.index("IMPORTE PEDIDO")], errors="coerce").values,
                         "SURTIDO": pd.to_numeric(cuerpo.iloc[:, c_s], errors="coerce").values}).dropna(subset=["ART_ID"])
-                    # Un artículo con varias negociaciones repite su importe en cada renglón: cuenta una sola vez
-                    compras_.append(d.groupby("ART_ID")[["PEDIDO", "SURTIDO"]].max().fillna(0))
+                    # Un artículo con varias negociaciones repite su importe en cada renglón: cuenta una sola vez.
+                    # Un renglón en cero no es un movimiento del cubo (la tabla dinámica no lo trae): no cuenta como registro.
+                    d = d.groupby("ART_ID")[["PEDIDO", "SURTIDO"]].max().fillna(0)
+                    compras_.append(d[(d.PEDIDO != 0) | (d.SURTIDO != 0)])
                 break
     return altas, compras_
 
