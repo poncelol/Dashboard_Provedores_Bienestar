@@ -1645,6 +1645,10 @@ def armar_compras(altas: pd.Series, imp: pd.DataFrame) -> pd.DataFrame:
     alta, antigüedad, presupuesto (importe pedido), comprado (importe surtido) y si registra compras."""
     d = unicos.drop_duplicates("ART_ID")[["ART_ID", "ARTICULO", "CVE", "PROV_CORTO", "PROVEEDOR", "PRODUCTO", "MARCA",
                                           "PRESENTACION"]].reset_index(drop=True)
+    # Negociación (columna A de VIGENTES): un artículo puede venir en varias; se muestran todas
+    neg = (datos.dropna(subset=["NEGOCIACION"]).groupby("ART_ID")["NEGOCIACION"]
+           .agg(lambda s: ", ".join(sorted(s.unique(), key=lambda v: (len(v), v)))))
+    d["NEGOCIACION"] = d.ART_ID.map(neg).fillna("")
     d["FECHA_ALTA"] = pd.to_datetime(d.ART_ID.map(altas))
     d["DIAS"] = (hoy - d.FECHA_ALTA).dt.days
     d["GRUPO"] = np.select([d.FECHA_ALTA.isna(), d.FECHA_ALTA > hoy - pd.DateOffset(years=1)],
@@ -2167,7 +2171,7 @@ def grupos_de(d):
 
 
 def hover_compra(x, con_prov):
-    return (f"<b>{escape(x.ARTICULO.title())}</b><br>ART. {escape(x.ART_ID)}"
+    return (f"<b>{escape(x.ARTICULO.title())}</b><br>ART. {escape(x.ART_ID)}{neg_txt(x.NEGOCIACION)}"
             + (f" · {escape(x.PROV_CORTO)}" if con_prov else "")
             + f"<br>Alta: {fecha_corta(x.FECHA_ALTA)} ({antiguedad_txt(x.DIAS)})"
             + f"<br>Presupuesto: {dinero(x.PEDIDO)}<br>Comprado: {dinero(x.SURTIDO)} · {pct_txt(x.PCT)}")
@@ -2240,6 +2244,16 @@ def grafica_estado_grupos(d, clave):
     mostrar(fig, clave)
 
 
+def neg_txt(n) -> str:
+    """' · NEG. 1332' para el renglón de un artículo ('NEGS.' si viene en varias negociaciones)."""
+    return f" · NEG{'S' if ',' in n else ''}. {escape(n)}" if n else ""
+
+
+def neg_celda(n) -> str:
+    """Celda de la columna Negociación: el número (o varios, uno por renglón)."""
+    return "<br>".join(escape(v) for v in n.split(", ")) if n else "–"
+
+
 def chip_estado(e):
     clase = {"Sin pedido": "medio", "Pedido sin surtir": "alto"}.get(e, "")
     return f'<span class="chip {clase}">{escape(e)}</span>'
@@ -2280,27 +2294,27 @@ def tabla_sin_por_proveedor(lista, prov_n):
         chips = "".join(f'<span class="chip {clase}">{n:,} {e.lower()}</span>'
                         for e, clase in [("Sin pedido", "medio"), ("Pedido sin surtir", "alto"), ("Sin registro", "")]
                         if (n := int((arts.ESTADO == e).sum())))
-        busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA}" for a in arts.itertuples())
+        busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA} {a.NEGOCIACION}" for a in arts.itertuples())
         filas.append(
             f'<tr class="prov-fila cerrado" data-busca="{escape(busca_p)}" title="Clic para ocultar o mostrar sus artículos">'
-            f'<td colspan="3"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
+            f'<td colspan="4"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
             f'<span class="pv-ico">{svg("proveedor", 15)}</span><div class="pv-nom"><b>{escape(p.PROV_CORTO)}</b>'
             f'<small>{escape(x0.PROVEEDOR)} · CVE {escape(p.CVE)}</small></div>'
             f'<span class="pv-n">{p.n:,} art.</span>{chips}</div></td>'
             f'<td class="num"><b>{dinero(arts.PEDIDO.sum())}</b><small>presupuesto</small></td></tr>')
         busca_a = escape(f"{x0.PROV_CORTO} {x0.PROVEEDOR} CVE {p.CVE}")
-        filas += [f'<tr class="art-fila plegado" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA}")}">'
+        filas += [f'<tr class="art-fila plegado" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA} {a.NEGOCIACION}")}">'
                   f'<td class="fuerte">{escape(a.ARTICULO)}<small>ART. {escape(a.ART_ID)} · {escape(a.PRODUCTO)}'
-                  f'</small></td><td>{fecha_corta(a.FECHA_ALTA)}<small>{antiguedad_txt(a.DIAS)}</small></td>'
+                  f'</small></td><td>{neg_celda(a.NEGOCIACION)}</td><td>{fecha_corta(a.FECHA_ALTA)}<small>{antiguedad_txt(a.DIAS)}</small></td>'
                   f'<td>{chip_estado(a.ESTADO)}</td><td class="num">{dinero(a.PEDIDO)}</td></tr>'
                   for a in arts.itertuples()]
-    filas.append('<tr class="vacio" hidden><td colspan="4">Sin coincidencias.</td></tr>')
+    filas.append('<tr class="vacio" hidden><td colspan="5">Sin coincidencias.</td></tr>')
     md(f'<div class="buscable tabla-busca" data-total="{len(lista):,}">'
        f'{buscador("Buscar proveedor, clave o artículo…")}'
        f'<div class="plegar-barra"><span>Haz clic en un proveedor para ocultar o mostrar sus artículos.</span>'
        f'<button type="button" class="plegar-todos" data-estado="cerrado">Mostrar todos los artículos</button></div>'
        f'<div class="tabla-wrap scroll" style="max-height:560px"><table class="tabla agrupada"><thead><tr>'
-       f'<th>Artículo</th><th>Alta</th><th>Motivo</th><th class="num">Presupuesto</th></tr></thead>'
+       f'<th>Artículo</th><th>Negociación</th><th>Alta</th><th>Motivo</th><th class="num">Presupuesto</th></tr></thead>'
        f'<tbody>{"".join(filas)}</tbody></table></div></div>')
 
 
@@ -2308,7 +2322,7 @@ def tabla_sin_por_proveedor(lista, prov_n):
 def excel_altas(d: pd.DataFrame) -> bytes:
     """Excel para descargar: cada artículo con su fecha de alta, antigüedad, presupuesto y lo comprado."""
     salida = pd.DataFrame({
-        "CVE": d.CVE, "PROVEEDOR": d.PROVEEDOR, "ART.": d.ART_ID, "ARTICULO": d.ARTICULO, "PRODUCTO": d.PRODUCTO,
+        "NEGOCIACION": d.NEGOCIACION, "CVE": d.CVE, "PROVEEDOR": d.PROVEEDOR, "ART.": d.ART_ID, "ARTICULO": d.ARTICULO, "PRODUCTO": d.PRODUCTO,
         "MARCA": d.MARCA, "PRESENTACION": d.PRESENTACION, "FECHA DE ALTA": d.FECHA_ALTA.dt.date,
         "ANTIGÜEDAD (AÑOS)": (d.DIAS / 365.25).round(1), "ANTIGÜEDAD": d.GRUPO,
         "PRESUPUESTO (IMPORTE PEDIDO)": d.PEDIDO, "COMPRADO (IMPORTE SURTIDO)": d.SURTIDO,
@@ -2317,16 +2331,16 @@ def excel_altas(d: pd.DataFrame) -> bytes:
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         salida.to_excel(w, index=False, sheet_name="Articulos")
         hoja = w.sheets["Articulos"]
-        anchos = [7, 40, 10, 46, 26, 18, 16, 14, 12, 16, 20, 20, 12, 18]
+        anchos = [14, 7, 40, 10, 46, 26, 18, 16, 14, 12, 16, 20, 20, 12, 18]
         for i, ancho in enumerate(anchos):
             letra = hoja.cell(row=1, column=i + 1).column_letter
             hoja.column_dimensions[letra].width = ancho
             for celda in hoja[letra][1:]:
-                if i == 7:
+                if i == 8:
                     celda.number_format = "dd/mm/yyyy"
-                elif i in (10, 11):
+                elif i in (11, 12):
                     celda.number_format = '"$"#,##0.00'
-                elif i == 12:
+                elif i == 13:
                     celda.number_format = "0.0%"
         hoja.freeze_panes = "A2"
         hoja.auto_filter.ref = hoja.dimensions
@@ -2472,11 +2486,12 @@ def secciones_compras(yo=None):
                      extra=f"{len(lista):,} artículos"):
             filas = [[f"{escape(x.ARTICULO)}<small>ART. {escape(x.ART_ID)}"
                       + (f" · {escape(x.PROV_CORTO)}" if con_prov else "") + "</small>",
+                      neg_celda(x.NEGOCIACION),
                       f"{fecha_corta(x.FECHA_ALTA)}<small>{antiguedad_txt(x.DIAS)}</small>",
                       chip_estado(x.ESTADO), dinero(x.PEDIDO)] for x in lista.itertuples()]
-            tabla(["Artículo", "Alta", "Motivo", "Presupuesto"], filas, numericas=(3,), alto=420,
+            tabla(["Artículo", "Negociación", "Alta", "Motivo", "Presupuesto"], filas, numericas=(4,), alto=420,
                   buscar="Buscar artículo, clave, proveedor o motivo…",
-                  busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.PROVEEDOR if con_prov else ''}"
+                  busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.NEGOCIACION} {x.PROVEEDOR if con_prov else ''}"
                                for x in lista.itertuples()])
 
 
