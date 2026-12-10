@@ -2307,12 +2307,10 @@ def grafica_vista_proveedor(lista, top, clave):
     mostrar(fig, clave)
 
 
-def tabla_vista_por_proveedor(lista, prov_n, con_importe):
-    """Tabla agrupada: un renglón de encabezado por proveedor (cuántos artículos tiene y, si la vista es de artículos
-    con existencia, su importe surtido) y debajo sus artículos. El buscador encuentra al proveedor por cualquiera de
-    sus artículos y a cada artículo por el nombre de su proveedor, así siempre se ven juntos."""
+def tabla_vista_por_proveedor(lista, prov_n):
+    """Tabla agrupada: un renglón de encabezado por proveedor (cuántos artículos tiene y su importe surtido) y
+    debajo sus artículos. El buscador encuentra al proveedor por cualquiera de sus artículos y a cada artículo por el nombre de su proveedor, así siempre se ven juntos."""
     varios = len(grupos_de(lista)) > 1
-    n_cols = 4 if con_importe else 3
     filas = []
     for p in prov_n.itertuples():
         arts = lista[lista.CVE == p.CVE]
@@ -2323,27 +2321,25 @@ def tabla_vista_por_proveedor(lista, prov_n, con_importe):
         busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA} {a.NEGOCIACION}" for a in arts.itertuples())
         filas.append(
             f'<tr class="prov-fila cerrado" data-busca="{escape(busca_p)}" title="Clic para ocultar o mostrar sus artículos">'
-            f'<td colspan="{3 if con_importe else n_cols}"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
+            f'<td colspan="3"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
             f'<span class="pv-ico">{svg("proveedor", 15)}</span><div class="pv-nom"><b>{escape(p.PROV_CORTO)}</b>'
             f'<small>{escape(x0.PROVEEDOR)} · CVE {escape(p.CVE)}</small></div>'
             f'<span class="pv-n">{p.n:,} art.</span>{chips}</div></td>'
-            + (f'<td class="num"><b>{dinero(arts.SURTIDO.sum())}</b><small>surtido</small></td>' if con_importe else "")
-            + '</tr>')
+            f'<td class="num"><b>{dinero(arts.SURTIDO.sum())}</b><small>surtido</small></td></tr>')
         busca_a = escape(f"{x0.PROV_CORTO} {x0.PROVEEDOR} CVE {p.CVE}")
         filas += [f'<tr class="art-fila plegado" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA} {a.NEGOCIACION}")}">'
                   f'<td class="fuerte">{escape(a.ARTICULO)}<small>ART. {escape(a.ART_ID)} · {escape(a.PRODUCTO)}'
                   f'</small></td><td>{neg_celda(a.NEGOCIACION)}</td><td>{fecha_corta(a.FECHA_ALTA)}<small>{antiguedad_txt(a.DIAS)}</small></td>'
-                  + (f'<td class="num">{dinero(a.SURTIDO)}</td>' if con_importe else "") + '</tr>'
+                  f'<td class="num">{dinero(a.SURTIDO)}</td></tr>'
                   for a in arts.itertuples()]
-    filas.append(f'<tr class="vacio" hidden><td colspan="{n_cols}">Sin coincidencias.</td></tr>')
+    filas.append(f'<tr class="vacio" hidden><td colspan="4">Sin coincidencias.</td></tr>')
     md(f'<div class="buscable tabla-busca" data-total="{len(lista):,}">'
        f'{buscador("Buscar proveedor, clave o artículo…")}'
        f'<div class="plegar-barra"><span>Haz clic en un proveedor para ocultar o mostrar sus artículos.</span>'
        f'<button type="button" class="plegar-todos" data-estado="cerrado">Mostrar todos los artículos</button></div>'
        f'<div class="tabla-wrap scroll" style="max-height:560px"><table class="tabla agrupada"><thead><tr>'
-       f'<th>Artículo</th><th>Negociación</th><th>Alta</th>'
-       + ('<th class="num">Importe surtido</th>' if con_importe else "")
-       + f'</tr></thead><tbody>{"".join(filas)}</tbody></table></div></div>')
+       f'<th>Artículo</th><th>Negociación</th><th>Alta</th><th class="num">Importe surtido</th>'
+       f'</tr></thead><tbody>{"".join(filas)}</tbody></table></div></div>')
 
 
 @st.cache_data(show_spinner=False)
@@ -2465,7 +2461,6 @@ def secciones_compras(yo=None):
                                 key="sc_ver_prog", label_visibility="collapsed") or "Por proveedor"
            if con_prov else "Por artículo")
     lista = vistas[vista]
-    con_importe = vista == V_EXISTENCIA
     if lista.empty:
         with tarjeta(vista, "sc_vacio"):
             md(f'<div class="lb-mas">{svg("ok", 16)}No hay artículos en esta vista.</div>')
@@ -2492,22 +2487,22 @@ def secciones_compras(yo=None):
              "<b>Más de 1 año sin pedido</b>: alta hace más de 1 año y sin importe surtido. "
              "<b>Sin pedido en 2026</b>: todos los que no tienen importe surtido, de cualquier antigüedad.")
     with b:
-        sub = "Del de mayor importe surtido al de menor." if con_importe else "Los más recientes primero."
+        sub = "Del de mayor importe surtido al de menor." if vista == V_EXISTENCIA else "Los más recientes primero."
         if por_prov:
             with tarjeta(f"Por proveedor · {vista.lower()}", "sc_tabla_p",
                          "Cada proveedor con sus artículos debajo, del que tiene más al que tiene menos. Busca un "
                          "proveedor para ver solo los suyos, o un artículo para ver de quién es.",
                          extra=[f"{len(prov_n):,} proveedores", f"{len(lista):,} artículos"]):
-                tabla_vista_por_proveedor(lista, prov_n, con_importe)
+                tabla_vista_por_proveedor(lista, prov_n)
         else:
             with tarjeta(vista, "sc_tabla", sub, extra=f"{len(lista):,} artículos"):
                 filas = [[f"{escape(x.ARTICULO)}<small>ART. {escape(x.ART_ID)}"
                           + (f" · {escape(x.PROV_CORTO)}" if con_prov else "") + "</small>",
                           neg_celda(x.NEGOCIACION),
-                          f"{fecha_corta(x.FECHA_ALTA)}<small>{antiguedad_txt(x.DIAS)}</small>"]
-                         + ([dinero(x.SURTIDO)] if con_importe else []) for x in lista.itertuples()]
-                tabla(["Artículo", "Negociación", "Alta"] + (["Importe surtido"] if con_importe else []), filas,
-                      numericas=(3,) if con_importe else (), alto=420, buscar="Buscar artículo, clave o proveedor…",
+                          f"{fecha_corta(x.FECHA_ALTA)}<small>{antiguedad_txt(x.DIAS)}</small>",
+                          dinero(x.SURTIDO)] for x in lista.itertuples()]
+                tabla(["Artículo", "Negociación", "Alta", "Importe surtido"], filas,
+                      numericas=(3,), alto=420, buscar="Buscar artículo, clave o proveedor…",
                       busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.NEGOCIACION} {x.PROVEEDOR if con_prov else ''}"
                                    for x in lista.itertuples()])
         boton_descarga(lista, f"sc_xlsx_{yo or 'prog'}", re.sub(r"\W+", "_", vista.lower()).strip("_"))
