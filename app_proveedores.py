@@ -2254,25 +2254,49 @@ def neg_celda(n) -> str:
     return "<br>".join(escape(v) for v in n.split(", ")) if n else "–"
 
 
-def chip_estado(e):
-    clase = {"Sin pedido": "medio", "Pedido sin surtir": "alto"}.get(e, "")
-    return f'<span class="chip {clase}">{escape(e)}</span>'
+# Vistas de la sección de existencia y pedido: solo cuenta el importe surtido del reporte de importes (link3).
+# (nombre del botón, etiqueta corta para la gráfica)
+V_EXISTENCIA, V_ANTIGUOS_SIN, V_SIN_PEDIDO = ("Con existencia · menos de 1 año", "Más de 1 año sin pedido",
+                                              "Sin pedido en 2026")
+ETIQUETA_VISTA = {V_EXISTENCIA: "Con existencia<br>menos de 1 año", V_ANTIGUOS_SIN: "Más de 1 año<br>sin pedido",
+                  V_SIN_PEDIDO: "Sin pedido<br>en 2026"}
 
 
-# Motivo de un artículo sin compras -> color del tema
-COLORES_MOTIVO = {"Sin pedido": "oro", "Pedido sin surtir": "alerta", "Sin registro": "tenue"}
+def vistas_surtido(d) -> dict:
+    """Los artículos de cada vista. Con existencia = tiene importe surtido; sin pedido = no tiene importe surtido."""
+    con = d.SURTIDO > 0
+    return {V_EXISTENCIA: d[con & (d.GRUPO == NUEVOS)].sort_values(["SURTIDO", "ARTICULO"], ascending=[False, True]),
+            V_ANTIGUOS_SIN: d[~con & (d.GRUPO == ANTIGUOS)].sort_values(["FECHA_ALTA", "ARTICULO"],
+                                                                         ascending=[False, True]),
+            V_SIN_PEDIDO: d[~con].sort_values(["GRUPO", "FECHA_ALTA", "ARTICULO"], ascending=[True, False, True])}
 
 
-def grafica_sin_proveedor(lista, top, clave):
-    """Barras horizontales apiladas: artículos sin compras de cada proveedor, divididos por motivo."""
+def grafica_vistas(vistas, elegida, clave):
+    """Columnas: cuántos artículos hay en cada vista; en color, la elegida."""
+    nombres = list(vistas)
+    vals = [len(vistas[v]) for v in nombres]
+    fig = go.Figure(go.Bar(
+        x=[ETIQUETA_VISTA[v] for v in nombres], y=vals, text=[f"{v:,}" for v in vals], textposition="outside",
+        textfont=dict(color=T["texto"], size=12), customdata=nombres,
+        marker_color=[T["acento"] if v == elegida else T["tenue"] for v in nombres],
+        hovertemplate="<b>%{customdata}</b><br>%{y:,} artículos<extra></extra>"))
+    estilo(fig, 320)
+    fig.update_layout(bargap=.45, margin=dict(t=10, b=40))
+    fig.update_yaxes(visible=False, range=[0, max(max(vals), 1) * 1.18])
+    fig.update_xaxes(tickfont=dict(color=T["texto2"], size=12), gridcolor="rgba(0,0,0,0)")
+    mostrar(fig, clave)
+
+
+def grafica_vista_proveedor(lista, top, clave):
+    """Barras horizontales apiladas: artículos de la vista de cada proveedor, divididos por antigüedad."""
     etiquetas = unicas([corto(p, 28) for p in top.PROV_CORTO])
     fig = go.Figure()
-    for e, c in COLORES_MOTIVO.items():
-        vals = [int(((lista.CVE == cve) & (lista.ESTADO == e)).sum()) for cve in top.CVE]
+    for g in grupos_de(lista):
+        vals = [int(((lista.CVE == cve) & (lista.GRUPO == g)).sum()) for cve in top.CVE]
         if sum(vals):
-            fig.add_trace(go.Bar(y=etiquetas, x=vals, name=e, orientation="h", marker_color=T[c],
+            fig.add_trace(go.Bar(y=etiquetas, x=vals, name=g, orientation="h", marker_color=color_grupo(g),
                                  customdata=list(top.PROV_CORTO),
-                                 hovertemplate="<b>%{customdata}</b><br>" + e + ": %{x:,} artículos<extra></extra>"))
+                                 hovertemplate="<b>%{customdata}</b><br>" + g + ": %{x:,} artículos<extra></extra>"))
     fig.add_trace(go.Scatter(y=etiquetas, x=list(top.n), mode="text", textposition="middle right",
                              text=[f"  {n:,}" for n in top.n], showlegend=False, hoverinfo="skip",
                              textfont=dict(color=T["texto"], size=12)))
@@ -2283,39 +2307,43 @@ def grafica_sin_proveedor(lista, top, clave):
     mostrar(fig, clave)
 
 
-def tabla_sin_por_proveedor(lista, prov_n):
-    """Tabla agrupada: un renglón de encabezado por proveedor (con cuántos artículos tiene por motivo y su
-    presupuesto) y debajo sus artículos. El buscador encuentra al proveedor por cualquiera de sus artículos y a cada
-    artículo por el nombre de su proveedor, así siempre se ven juntos."""
+def tabla_vista_por_proveedor(lista, prov_n, con_importe):
+    """Tabla agrupada: un renglón de encabezado por proveedor (cuántos artículos tiene y, si la vista es de artículos
+    con existencia, su importe surtido) y debajo sus artículos. El buscador encuentra al proveedor por cualquiera de
+    sus artículos y a cada artículo por el nombre de su proveedor, así siempre se ven juntos."""
+    varios = len(grupos_de(lista)) > 1
+    n_cols = 4 if con_importe else 3
     filas = []
     for p in prov_n.itertuples():
-        arts = lista[lista.CVE == p.CVE].sort_values(["FECHA_ALTA", "ARTICULO"], ascending=[False, True])
+        arts = lista[lista.CVE == p.CVE]
         x0 = arts.iloc[0]
-        chips = "".join(f'<span class="chip {clase}">{n:,} {e.lower()}</span>'
-                        for e, clase in [("Sin pedido", "medio"), ("Pedido sin surtir", "alto"), ("Sin registro", "")]
-                        if (n := int((arts.ESTADO == e).sum())))
+        chips = "".join(f'<span class="chip {clase}">{n:,} {g.lower()}</span>'
+                        for g, clase in [(NUEVOS, "bajo"), (ANTIGUOS, "medio"), (SIN_FECHA, "")]
+                        if varios and (n := int((arts.GRUPO == g).sum())))
         busca_p = " ".join(f"{a.ARTICULO} {a.ART_ID} {a.PRODUCTO} {a.MARCA} {a.NEGOCIACION}" for a in arts.itertuples())
         filas.append(
             f'<tr class="prov-fila cerrado" data-busca="{escape(busca_p)}" title="Clic para ocultar o mostrar sus artículos">'
-            f'<td colspan="4"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
+            f'<td colspan="{3 if con_importe else n_cols}"><div class="pv"><span class="pv-flecha">{svg("flecha", 16)}</span>'
             f'<span class="pv-ico">{svg("proveedor", 15)}</span><div class="pv-nom"><b>{escape(p.PROV_CORTO)}</b>'
             f'<small>{escape(x0.PROVEEDOR)} · CVE {escape(p.CVE)}</small></div>'
             f'<span class="pv-n">{p.n:,} art.</span>{chips}</div></td>'
-            f'<td class="num"><b>{dinero(arts.PEDIDO.sum())}</b><small>presupuesto</small></td></tr>')
+            + (f'<td class="num"><b>{dinero(arts.SURTIDO.sum())}</b><small>surtido</small></td>' if con_importe else "")
+            + '</tr>')
         busca_a = escape(f"{x0.PROV_CORTO} {x0.PROVEEDOR} CVE {p.CVE}")
         filas += [f'<tr class="art-fila plegado" data-busca="{busca_a} {escape(f"{a.PRODUCTO} {a.MARCA} {a.NEGOCIACION}")}">'
                   f'<td class="fuerte">{escape(a.ARTICULO)}<small>ART. {escape(a.ART_ID)} · {escape(a.PRODUCTO)}'
                   f'</small></td><td>{neg_celda(a.NEGOCIACION)}</td><td>{fecha_corta(a.FECHA_ALTA)}<small>{antiguedad_txt(a.DIAS)}</small></td>'
-                  f'<td>{chip_estado(a.ESTADO)}</td><td class="num">{dinero(a.PEDIDO)}</td></tr>'
+                  + (f'<td class="num">{dinero(a.SURTIDO)}</td>' if con_importe else "") + '</tr>'
                   for a in arts.itertuples()]
-    filas.append('<tr class="vacio" hidden><td colspan="5">Sin coincidencias.</td></tr>')
+    filas.append(f'<tr class="vacio" hidden><td colspan="{n_cols}">Sin coincidencias.</td></tr>')
     md(f'<div class="buscable tabla-busca" data-total="{len(lista):,}">'
        f'{buscador("Buscar proveedor, clave o artículo…")}'
        f'<div class="plegar-barra"><span>Haz clic en un proveedor para ocultar o mostrar sus artículos.</span>'
        f'<button type="button" class="plegar-todos" data-estado="cerrado">Mostrar todos los artículos</button></div>'
        f'<div class="tabla-wrap scroll" style="max-height:560px"><table class="tabla agrupada"><thead><tr>'
-       f'<th>Artículo</th><th>Negociación</th><th>Alta</th><th>Motivo</th><th class="num">Presupuesto</th></tr></thead>'
-       f'<tbody>{"".join(filas)}</tbody></table></div></div>')
+       f'<th>Artículo</th><th>Negociación</th><th>Alta</th>'
+       + ('<th class="num">Importe surtido</th>' if con_importe else "")
+       + f'</tr></thead><tbody>{"".join(filas)}</tbody></table></div></div>')
 
 
 @st.cache_data(show_spinner=False)
@@ -2424,25 +2452,24 @@ def secciones_compras(yo=None):
                 guia("Solo cuentan los artículos con alguna compra; los que no tienen ninguna están en la sección "
                      "siguiente.")
 
-    # 3. Sin compras
-    sin = d[d.ESTADO != "Con compras"].sort_values(["GRUPO", "FECHA_ALTA"], ascending=[True, False])
-    seccion("Artículos sin compras", "Artículos del programa que no registran compras: sin pedido, con pedido que no "
-            "se surtió o que no aparecen en el reporte de importes.", "sincompras")
-    if sin.empty:
-        with tarjeta("Sin compras", "sc_vacio"):
-            md(f'<div class="lb-mas">{svg("ok", 16)}Todos {quien} registran compras.</div>')
-        return
-    # Botones arriba de las dos tarjetas: antigüedad y (en la vista general) por artículo o por proveedor
-    gs = grupos_de(sin)
-    cuenta = {g: int((sin.GRUPO == g).sum()) for g in gs}
+    # 3. Existencia y pedido: solo cuenta el importe surtido del reporte de importes
+    seccion("Existencia y pedido", "Según el importe surtido del reporte de importes: <b>con existencia</b> = tiene "
+            "importe surtido; <b>sin pedido</b> = no tiene importe surtido en 2026.", "sincompras")
+    vistas = vistas_surtido(d)
+    # Botones arriba de las dos tarjetas: la vista y (en la vista general) por artículo o por proveedor
     c1, c2 = st.columns([3, 2], vertical_alignment="center") if con_prov else (st.container(), None)
-    grupo = c1.segmented_control("Antigüedad", gs, default=gs[0], key=f"sc_grupo_{yo or 'prog'}",
-                                 format_func=lambda g: f"{g} ({cuenta[g]:,})",
-                                 label_visibility="collapsed") or gs[0]
+    vista = c1.segmented_control("Vista", list(vistas), default=V_EXISTENCIA, key=f"sc_vista_{yo or 'prog'}",
+                                 format_func=lambda v: f"{v} ({len(vistas[v]):,})",
+                                 label_visibility="collapsed") or V_EXISTENCIA
     ver = (c2.segmented_control("Ver", ["Por artículo", "Por proveedor"], default="Por proveedor",
                                 key="sc_ver_prog", label_visibility="collapsed") or "Por proveedor"
            if con_prov else "Por artículo")
-    lista = sin[sin.GRUPO == grupo]
+    lista = vistas[vista]
+    con_importe = vista == V_EXISTENCIA
+    if lista.empty:
+        with tarjeta(vista, "sc_vacio"):
+            md(f'<div class="lb-mas">{svg("ok", 16)}No hay artículos en esta vista.</div>')
+        return
     por_prov = ver == "Por proveedor"
     if por_prov:
         prov_n = (lista.groupby(["CVE", "PROV_CORTO"]).size().rename("n").reset_index()
@@ -2451,48 +2478,39 @@ def secciones_compras(yo=None):
     with a:
         if por_prov:
             top = prov_n.head(12)
-            with tarjeta(f"Proveedores con más artículos sin compras", "sc_graf_p",
-                         f"{grupo} de alta · por motivo.", extra=f"{len(prov_n):,} proveedores"):
-                grafica_sin_proveedor(lista, top, "g_sc_graf_p")
+            with tarjeta("Proveedores con más artículos", "sc_graf_p", f"{vista} · por antigüedad.",
+                         extra=f"{len(prov_n):,} proveedores"):
+                grafica_vista_proveedor(lista, top, "g_sc_graf_p")
                 if len(prov_n) > len(top):
                     guia(f"Se muestran los {len(top)} con más artículos; la lista de la derecha tiene a los "
                          f"{len(prov_n)}.")
         else:
-            with tarjeta("Por antigüedad y motivo", "sc_graf", extra=f"{len(sin):,} artículos"):
-                fig = go.Figure()
-                for e, c in COLORES_MOTIVO.items():
-                    vals = [int(((sin.GRUPO == g) & (sin.ESTADO == e)).sum()) for g in gs]
-                    if sum(vals):
-                        fig.add_trace(go.Bar(x=gs, y=vals, name=e, marker_color=T[c],
-                                             text=[f"{v:,}" if v else "" for v in vals],
-                                             textposition="inside", textfont=dict(color="#fff", size=12),
-                                             hovertemplate="<b>%{x}</b><br>" + e + ": %{y:,} artículos<extra></extra>"))
-                estilo(fig, 320, leyenda=True)
-                fig.update_layout(barmode="stack", bargap=.45, margin=dict(t=10, b=40))
-                fig.update_yaxes(visible=False)
-                fig.update_xaxes(tickfont=dict(color=T["texto2"], size=12), gridcolor="rgba(0,0,0,0)")
-                mostrar(fig, "g_sc_graf")
-        guia("<b>Sin pedido</b>: no se pidió. <b>Pedido sin surtir</b>: se pidió y no llegó por existencias. "
-             "<b>Sin registro</b>: no aparece en el reporte de importes.")
+            with tarjeta("Artículos en cada vista", "sc_graf", "En color, la vista elegida.",
+                         extra=f"{len(d):,} artículos"):
+                grafica_vistas(vistas, vista, "g_sc_graf")
+        guia("<b>Con existencia · menos de 1 año</b>: alta hace menos de 1 año y con importe surtido. "
+             "<b>Más de 1 año sin pedido</b>: alta hace más de 1 año y sin importe surtido. "
+             "<b>Sin pedido en 2026</b>: todos los que no tienen importe surtido, de cualquier antigüedad.")
     with b:
+        sub = "Del de mayor importe surtido al de menor." if con_importe else "Los más recientes primero."
         if por_prov:
-            with tarjeta(f"Artículos sin compras por proveedor · {grupo.lower()}", "sc_tabla_p",
+            with tarjeta(f"Por proveedor · {vista.lower()}", "sc_tabla_p",
                          "Cada proveedor con sus artículos debajo, del que tiene más al que tiene menos. Busca un "
                          "proveedor para ver solo los suyos, o un artículo para ver de quién es.",
                          extra=[f"{len(prov_n):,} proveedores", f"{len(lista):,} artículos"]):
-                tabla_sin_por_proveedor(lista, prov_n)
-            return
-        with tarjeta(f"Artículos sin compras · {grupo.lower()}", "sc_tabla", "Los más recientes primero.",
-                     extra=f"{len(lista):,} artículos"):
-            filas = [[f"{escape(x.ARTICULO)}<small>ART. {escape(x.ART_ID)}"
-                      + (f" · {escape(x.PROV_CORTO)}" if con_prov else "") + "</small>",
-                      neg_celda(x.NEGOCIACION),
-                      f"{fecha_corta(x.FECHA_ALTA)}<small>{antiguedad_txt(x.DIAS)}</small>",
-                      chip_estado(x.ESTADO), dinero(x.PEDIDO)] for x in lista.itertuples()]
-            tabla(["Artículo", "Negociación", "Alta", "Motivo", "Presupuesto"], filas, numericas=(4,), alto=420,
-                  buscar="Buscar artículo, clave, proveedor o motivo…",
-                  busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.NEGOCIACION} {x.PROVEEDOR if con_prov else ''}"
-                               for x in lista.itertuples()])
+                tabla_vista_por_proveedor(lista, prov_n, con_importe)
+        else:
+            with tarjeta(vista, "sc_tabla", sub, extra=f"{len(lista):,} artículos"):
+                filas = [[f"{escape(x.ARTICULO)}<small>ART. {escape(x.ART_ID)}"
+                          + (f" · {escape(x.PROV_CORTO)}" if con_prov else "") + "</small>",
+                          neg_celda(x.NEGOCIACION),
+                          f"{fecha_corta(x.FECHA_ALTA)}<small>{antiguedad_txt(x.DIAS)}</small>"]
+                         + ([dinero(x.SURTIDO)] if con_importe else []) for x in lista.itertuples()]
+                tabla(["Artículo", "Negociación", "Alta"] + (["Importe surtido"] if con_importe else []), filas,
+                      numericas=(3,) if con_importe else (), alto=420, buscar="Buscar artículo, clave o proveedor…",
+                      busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.NEGOCIACION} {x.PROVEEDOR if con_prov else ''}"
+                                   for x in lista.itertuples()])
+        boton_descarga(lista, f"sc_xlsx_{yo or 'prog'}", re.sub(r"\W+", "_", vista.lower()).strip("_"))
 
 
 # ──────────────────────────────────────────────────────────────
@@ -2514,7 +2532,7 @@ def vista_proveedor(yo):
     indice([("resumen", "Resumen"), ("ranking", "Ranking y comparativas"), ("surtido", "Tu surtido"),
             ("precios", "Tu precio en el mercado"), ("programa", "Proveedores por rangos"), ("regiones", "Cobertura")]
            + ([("compras", "Presupuesto y compras"), ("antiguedad", "Más y menos comprados"),
-               ("sincompras", "Sin compras")] if hay_compras else [])
+               ("sincompras", "Existencia y pedido")] if hay_compras else [])
            + [("articulos", "Tus artículos")])
 
     # 1. Resumen
@@ -2656,7 +2674,7 @@ def vista_programa():
             ("proveedores", "Proveedores por rangos"),
             ("precios", "Rangos de precio"), ("regiones", "Cobertura")]
            + ([("compras", "Presupuesto y compras"), ("antiguedad", "Más y menos comprados"),
-               ("sincompras", "Sin compras")] if compras is not None else []))
+               ("sincompras", "Existencia y pedido")] if compras is not None else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
     n_comp = int((prov_por_prod >= 2).sum())
 
