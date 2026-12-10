@@ -2492,7 +2492,7 @@ def secciones_compras(yo=None):
              "<b>Con existencia · menos de 1 año</b>: artículos dados de alta hace menos de 1 año que sí tienen "
              "importe surtido en 2026 (mayor a $0).<br>"
              "<b>Más de 1 año sin pedido en 2026</b>: artículos dados de alta hace más de 1 año que no tienen "
-             "importe surtido en 2026 ($0, sin renglón en el reporte o negativo por devoluciones).<br>"
+             "importe surtido en 2026 ($0, sin renglón en el reporte).<br>"
              "<b>Sin pedido en 2026</b>: todos los artículos sin importe surtido en 2026, de cualquier antigüedad "
              "(incluye a los del botón anterior, a los de menos de 1 año y a los que no tienen fecha de alta).")
     with b:
