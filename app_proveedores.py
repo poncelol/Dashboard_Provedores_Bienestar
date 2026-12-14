@@ -23,6 +23,7 @@ import re
 import time
 import unicodedata
 from contextlib import contextmanager
+from functools import lru_cache
 from datetime import datetime
 from html import escape
 from html.parser import HTMLParser
@@ -2432,6 +2433,160 @@ def boton_descarga(d, clave, nombre, por_proveedor=False):
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
+# ──────────────────────────────────────────────────────────────
+# IMÁGENES PARA CORREO (PNG por proveedor)
+# ──────────────────────────────────────────────────────────────
+FUENTES_PNG = {  # (normal, negrita): Windows, Linux (packages.txt instala DejaVu), macOS
+    False: ["segoeui.ttf", "C:/Windows/Fonts/segoeui.ttf", "DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "arial.ttf", "/Library/Fonts/Arial.ttf"],
+    True: ["segoeuib.ttf", "C:/Windows/Fonts/segoeuib.ttf", "DejaVuSans-Bold.ttf",
+           "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf", "arialbd.ttf", "/Library/Fonts/Arial Bold.ttf"],
+}
+FILAS_PNG = 18          # artículos por imagen; si son más, se hacen varias páginas
+ANCHO_PNG, ESCALA_PNG = 1200, 2   # se dibuja al doble para que se vea nítido en el correo
+
+
+@lru_cache(maxsize=64)
+def fuente_png(tam, negrita=False):
+    from PIL import ImageFont
+    for ruta in FUENTES_PNG[negrita]:
+        try:
+            return ImageFont.truetype(ruta, int(tam * ESCALA_PNG))
+        except OSError:
+            continue
+    return ImageFont.load_default(int(tam * ESCALA_PNG))
+
+
+def recortar(dib, texto, fuente, ancho):
+    """El texto cabe en `ancho` (px de diseño); si no, se corta con puntos suspensivos."""
+    texto, ancho = str(texto), ancho * ESCALA_PNG
+    if dib.textlength(texto, font=fuente) <= ancho:
+        return texto
+    while texto and dib.textlength(texto + "…", font=fuente) > ancho:
+        texto = texto[:-1]
+    return texto.rstrip() + "…"
+
+
+def png_proveedor(arts: pd.DataFrame, vista: str, pagina: int, paginas: int) -> bytes:
+    """Una imagen con el encabezado del proveedor, sus totales y la tabla de sus artículos (una página)."""
+    from PIL import Image, ImageDraw
+    E = ESCALA_PNG
+    x0 = arts.iloc[0]
+    trozo = arts.iloc[(pagina - 1) * FILAS_PNG: pagina * FILAS_PNG]
+    ultima = pagina == paginas
+    alto_fila, top_tabla = 52, 268
+    alto = top_tabla + 40 + alto_fila * len(trozo) + (46 if ultima else 0) + 64
+    img = Image.new("RGB", (ANCHO_PNG * E, alto * E), "#FFFFFF")
+    dib = ImageDraw.Draw(img)
+
+    def caja(x1, y1, x2, y2, color, radio=0):
+        dib.rounded_rectangle([x1 * E, y1 * E, x2 * E, y2 * E], radius=radio * E, fill=color)
+
+    def texto(x, y, t, tam, color, negrita=False, ancho=None, derecha=False):
+        f = fuente_png(tam, negrita)
+        t = recortar(dib, t, f, ancho) if ancho else str(t)
+        if derecha:
+            x = x - dib.textlength(t, font=f) / E
+        dib.text((x * E, y * E), t, font=f, fill=color)
+
+    # Encabezado: banda institucional con el proveedor
+    caja(0, 0, ANCHO_PNG, 118, BANDA)
+    caja(0, 118, ANCHO_PNG, 124, DORADO)
+    texto(40, 22, f"EXISTENCIA Y PEDIDO · {vista.upper()}", 13, DORADO, True, 760)
+    texto(40, 44, x0.PROV_CORTO, 28, "#FFFFFF", True, 760)
+    texto(40, 86, f"{x0.PROVEEDOR} · CVE {x0.CVE}", 14, "#E9D9C3", ancho=760)
+    texto(ANCHO_PNG - 40, 30, f"Corte al {fecha_corta(hoy)}", 14, "#FFFFFF", True, derecha=True)
+    texto(ANCHO_PNG - 40, 56, "Programa de Abasto Rural 2026", 13, "#E9D9C3", derecha=True)
+    if paginas > 1:
+        texto(ANCHO_PNG - 40, 82, f"Página {pagina} de {paginas}", 13, DORADO, True, derecha=True)
+
+    # Totales del proveedor (de todos sus artículos en esta vista, no solo de la página)
+    kpis = [("Artículos", f"{len(arts):,}", P626), ("Importe pedido", dinero(arts.PEDIDO.sum()), P626),
+            ("Importe surtido", dinero(arts.SURTIDO.sum()), P7420)]
+    ancho_k = (ANCHO_PNG - 80 - 2 * 20) / 3
+    for i, (etq, val, color) in enumerate(kpis):
+        x = 40 + i * (ancho_k + 20)
+        caja(x, 148, x + ancho_k, 236, "#F6F2EC", 10)
+        caja(x, 148, x + 6, 236, color, 3)
+        texto(x + 22, 160, etq.upper(), 12, "#6B6B6B", True)
+        texto(x + 22, 182, val, 26, color, True, ancho_k - 34)
+
+    # Tabla: (encabezado, x, ancho, a la derecha)
+    cols = [("#", 40, 30, False), ("Artículo", 78, 430, False), ("Negociación", 520, 140, False),
+            ("Alta", 670, 150, False), ("Importe pedido", 990, 160, True), ("Importe surtido", 1160, 160, True)]
+    y = top_tabla
+    caja(30, y, ANCHO_PNG - 30, y + 40, P626, 6)
+    for nom, x, w, der in cols:
+        texto(x, y + 10, nom, 13, "#FFFFFF", True, derecha=der)
+    y += 40
+    for n, a in enumerate(trozo.itertuples(), start=(pagina - 1) * FILAS_PNG + 1):
+        if n % 2 == 0:
+            caja(30, y, ANCHO_PNG - 30, y + alto_fila, "#F6F2EC")
+        texto(40, y + 15, n, 13, "#8A8A8A")
+        texto(78, y + 7, a.ARTICULO, 14, "#1F1F1F", True, 430)
+        texto(78, y + 29, f"ART. {a.ART_ID} · {a.PRODUCTO} · {a.MARCA}", 11.5, "#6B6B6B", ancho=430)
+        texto(520, y + 15, a.NEGOCIACION or "–", 13, "#3A3A3A", ancho=140)
+        texto(670, y + 7, fecha_corta(a.FECHA_ALTA), 14, "#1F1F1F")
+        texto(670, y + 29, antiguedad_txt(a.DIAS), 11.5, "#6B6B6B")
+        texto(990, y + 15, dinero(a.PEDIDO), 14, "#3A3A3A", derecha=True)
+        texto(1160, y + 15, dinero(a.SURTIDO), 14, P7420, True, derecha=True)
+        dib.line([(30 * E, (y + alto_fila) * E), ((ANCHO_PNG - 30) * E, (y + alto_fila) * E)], fill="#E4DDD2",
+                 width=E)
+        y += alto_fila
+    if ultima:
+        caja(30, y + 4, ANCHO_PNG - 30, y + 42, "#EFE6D6", 6)
+        texto(40, y + 13, f"Total · {len(arts):,} artículos", 14, BANDA, True)
+        texto(990, y + 13, dinero(arts.PEDIDO.sum()), 14, BANDA, True, derecha=True)
+        texto(1160, y + 13, dinero(arts.SURTIDO.sum()), 14, P7420, True, derecha=True)
+        y += 46
+    texto(40, y + 22, "Alimentación para el Bienestar · Fuente: reporte de importe pedido y surtido 2026. "
+          "El importe pedido es solo informativo; la vista se basa en el importe surtido.", 11.5, "#8A8A8A",
+          ancho=ANCHO_PNG - 80)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG", compress_level=6)
+    return buf.getvalue()
+
+
+def nombre_archivo(texto: str) -> str:
+    t = unicodedata.normalize("NFKD", str(texto)).encode("ascii", "ignore").decode()
+    return re.sub(r"[^A-Za-z0-9]+", "_", t).strip("_")[:60] or "proveedor"
+
+
+@st.cache_data(show_spinner=False)
+def imagenes_vista(d: pd.DataFrame, vista: str) -> tuple:
+    """(bytes, nombre de archivo, mime): un PNG si es un proveedor con una sola página; si no, un ZIP con
+    una imagen por proveedor (y por página), del proveedor con más artículos al que tiene menos."""
+    import zipfile
+    orden = d.groupby("CVE").size().sort_values(ascending=False, kind="stable").index
+    archivos = []
+    for k, cve in enumerate(orden, 1):
+        arts = d[d.CVE == cve]
+        paginas = -(-len(arts) // FILAS_PNG)
+        base = f"{k:03d}_{nombre_archivo(arts.iloc[0].PROV_CORTO)}_CVE{nombre_archivo(cve)}"
+        for pg in range(1, paginas + 1):
+            sufijo = f"_p{pg}de{paginas}" if paginas > 1 else ""
+            archivos.append((base + sufijo + ".png", png_proveedor(arts, vista, pg, paginas)))
+    if len(archivos) == 1:
+        return archivos[0][1], archivos[0][0], "image/png"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_STORED) as z:   # los PNG ya van comprimidos
+        for nombre, datos_png in archivos:
+            z.writestr(nombre, datos_png)
+    return buf.getvalue(), "zip", "application/zip"
+
+
+def boton_imagenes(d, vista, clave, nombre):
+    """Botón que genera las imágenes al hacer clic (así la página no espera a dibujarlas)."""
+    varios = d.CVE.nunique() > 1 or len(d) > FILAS_PNG
+    st.download_button("Imágenes para correo (ZIP)" if varios else "Imagen para correo (PNG)",
+                       data=lambda: imagenes_vista(d, vista)[0], icon=":material/image:", key=clave,
+                       file_name=f"{nombre}_{hoy:%Y%m%d}.{'zip' if varios else 'png'}",
+                       mime="application/zip" if varios else "image/png",
+                       help="Una imagen por proveedor con su tabla de artículos, lista para pegar o adjuntar en "
+                            f"un correo. Si un proveedor tiene más de {FILAS_PNG} artículos, se hace en varias "
+                            "páginas.")
+
+
 def secciones_compras(yo=None):
     """Presupuesto contra lo comprado; más y menos comprados separados por antigüedad; artículos sin compras."""
     d = compras if yo is None else compras[compras.CVE == yo]
@@ -2567,9 +2722,16 @@ def secciones_compras(yo=None):
                       numericas=(3, 4), alto=420, buscar="Buscar artículo, clave o proveedor…",
                       busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.NEGOCIACION} {x.PROVEEDOR if con_prov else ''}"
                                    for x in lista.itertuples()])
-        boton_descarga(lista, f"sc_xlsx_{yo or 'prog'}{'_p' if por_prov else ''}",
-                       re.sub(r"\W+", "_", vista.lower()).strip("_") + ("_por_proveedor" if por_prov else ""),
-                       por_proveedor=por_prov)
+        nombre_v = re.sub(r"\W+", "_", vista.lower()).strip("_")
+        if por_prov or yo:
+            c_x, c_i = st.columns(2)
+            with c_x:
+                boton_descarga(lista, f"sc_xlsx_{yo or 'prog'}{'_p' if por_prov else ''}",
+                               nombre_v + ("_por_proveedor" if por_prov else ""), por_proveedor=por_prov)
+            with c_i:
+                boton_imagenes(lista, vista, f"sc_png_{yo or 'prog'}", nombre_v + "_imagenes")
+        else:
+            boton_descarga(lista, f"sc_xlsx_prog", nombre_v)
 
 
 # ──────────────────────────────────────────────────────────────
