@@ -2345,38 +2345,90 @@ def tabla_vista_por_proveedor(lista, prov_n):
        f'</tr></thead><tbody>{"".join(filas)}</tbody></table></div></div>')
 
 
-@st.cache_data(show_spinner=False)
-def excel_altas(d: pd.DataFrame) -> bytes:
-    """Excel para descargar: cada artículo con su fecha de alta, antigüedad, presupuesto y lo comprado."""
-    salida = pd.DataFrame({
+COLORES_HOJA = [P626, P7420, ORO, AZUL, VERDE_CLARO, GUINDA_MED, P627, "#6F4E1F"]
+ANCHOS_XLSX = [14, 7, 40, 10, 46, 26, 18, 16, 14, 12, 16, 20, 20, 12, 18]
+
+
+def tabla_excel(d: pd.DataFrame) -> pd.DataFrame:
+    return pd.DataFrame({
         "NEGOCIACION": d.NEGOCIACION, "CVE": d.CVE, "PROVEEDOR": d.PROVEEDOR, "ART.": d.ART_ID, "ARTICULO": d.ARTICULO, "PRODUCTO": d.PRODUCTO,
         "MARCA": d.MARCA, "PRESENTACION": d.PRESENTACION, "FECHA DE ALTA": d.FECHA_ALTA.dt.date,
         "ANTIGÜEDAD (AÑOS)": (d.DIAS / 365.25).round(1), "ANTIGÜEDAD": d.GRUPO,
         "PRESUPUESTO (IMPORTE PEDIDO)": d.PEDIDO, "COMPRADO (IMPORTE SURTIDO)": d.SURTIDO,
         "% COMPRADO": d.PCT, "ESTADO": d.ESTADO})
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        salida.to_excel(w, index=False, sheet_name="Articulos")
-        hoja = w.sheets["Articulos"]
-        anchos = [14, 7, 40, 10, 46, 26, 18, 16, 14, 12, 16, 20, 20, 12, 18]
-        for i, ancho in enumerate(anchos):
-            letra = hoja.cell(row=1, column=i + 1).column_letter
-            hoja.column_dimensions[letra].width = ancho
+
+
+def formato_hoja(hoja, anchos, dinero_cols=(), pct_cols=(), fecha_cols=(), color=None):
+    """Anchos, formatos de número, encabezado (en color si se indica), paneles fijos y filtro."""
+    from openpyxl.styles import Font, PatternFill
+    for i, ancho in enumerate(anchos):
+        letra = hoja.cell(row=1, column=i + 1).column_letter
+        hoja.column_dimensions[letra].width = ancho
+        fmt = ("dd/mm/yyyy" if i in fecha_cols else '"$"#,##0.00' if i in dinero_cols
+               else "0.0%" if i in pct_cols else None)
+        if fmt:
             for celda in hoja[letra][1:]:
-                if i == 8:
-                    celda.number_format = "dd/mm/yyyy"
-                elif i in (11, 12):
-                    celda.number_format = '"$"#,##0.00'
-                elif i == 13:
-                    celda.number_format = "0.0%"
-        hoja.freeze_panes = "A2"
-        hoja.auto_filter.ref = hoja.dimensions
+                celda.number_format = fmt
+    if color:
+        hoja.sheet_properties.tabColor = color.lstrip("#")
+        relleno = PatternFill("solid", fgColor=color.lstrip("#"))
+        for celda in hoja[1]:
+            celda.fill, celda.font = relleno, Font(bold=True, color="FFFFFF")
+    hoja.freeze_panes = "A2"
+    hoja.auto_filter.ref = hoja.dimensions
+
+
+def nombre_hoja(texto: str, usados: set) -> str:
+    """Nombre válido de hoja de Excel (máx. 31 caracteres, sin []:*?/\\) y sin repetir."""
+    base = re.sub(r"[\[\]:*?/\\]", " ", texto).strip()[:31] or "Hoja"
+    nombre, i = base, 2
+    while nombre.lower() in usados:
+        nombre = f"{base[:31 - len(str(i)) - 1]} {i}"
+        i += 1
+    usados.add(nombre.lower())
+    return nombre
+
+
+@st.cache_data(show_spinner=False)
+def excel_altas(d: pd.DataFrame, por_proveedor: bool = False) -> bytes:
+    """Excel para descargar: cada artículo con su fecha de alta, antigüedad, presupuesto y lo comprado.
+    Por proveedor: una hoja de resumen y una hoja de color por proveedor con sus artículos."""
+    buf = io.BytesIO()
+    formatos = dict(dinero_cols=(11, 12), pct_cols=(13,), fecha_cols=(8,))
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        if not por_proveedor:
+            tabla_excel(d).to_excel(w, index=False, sheet_name="Articulos")
+            formato_hoja(w.sheets["Articulos"], ANCHOS_XLSX, **formatos)
+        else:
+            from openpyxl.styles import Font
+            from openpyxl.worksheet.hyperlink import Hyperlink
+            grupos = (d.groupby(["CVE", "PROV_CORTO", "PROVEEDOR"], sort=False)
+                      .agg(n=("ART_ID", "size"), pedido=("PEDIDO", "sum"), surtido=("SURTIDO", "sum")).reset_index()
+                      .sort_values(["n", "PROV_CORTO"], ascending=[False, True]))
+            usados = {"resumen"}
+            grupos["HOJA"] = [nombre_hoja(f"{x.PROV_CORTO} {x.CVE}", usados) for x in grupos.itertuples()]
+            resumen = pd.DataFrame({"CVE": grupos.CVE, "PROVEEDOR": grupos.PROVEEDOR, "ARTÍCULOS": grupos.n,
+                                    "PRESUPUESTO (IMPORTE PEDIDO)": grupos.pedido,
+                                    "COMPRADO (IMPORTE SURTIDO)": grupos.surtido, "HOJA": grupos.HOJA})
+            resumen.to_excel(w, index=False, sheet_name="Resumen")
+            hr = w.sheets["Resumen"]
+            formato_hoja(hr, [7, 46, 11, 22, 22, 34], dinero_cols=(3, 4), color=P627)
+            for k, x in enumerate(grupos.itertuples()):
+                color = COLORES_HOJA[k % len(COLORES_HOJA)]
+                arts = d[d.CVE == x.CVE]
+                tabla_excel(arts).to_excel(w, index=False, sheet_name=x.HOJA)
+                formato_hoja(w.sheets[x.HOJA], ANCHOS_XLSX, color=color, **formatos)
+                # En el resumen, el nombre de la hoja lleva a ella y se pinta del mismo color
+                celda = hr.cell(row=k + 2, column=6)
+                hoja_ref = x.HOJA.replace("'", "''")
+                celda.hyperlink = Hyperlink(ref=celda.coordinate, location=f"'{hoja_ref}'!A1")
+                celda.font = Font(bold=True, underline="single", color=color.lstrip("#"))
     return buf.getvalue()
 
 
-def boton_descarga(d, clave, nombre):
-    st.download_button("Descargar en Excel", data=excel_altas(d), icon=":material/download:", key=clave,
-                       file_name=f"{nombre}_{hoy:%Y%m%d}.xlsx",
+def boton_descarga(d, clave, nombre, por_proveedor=False):
+    st.download_button("Descargar en Excel", data=excel_altas(d, por_proveedor), icon=":material/download:",
+                       key=clave, file_name=f"{nombre}_{hoy:%Y%m%d}.xlsx",
                        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
 
@@ -2515,7 +2567,9 @@ def secciones_compras(yo=None):
                       numericas=(3, 4), alto=420, buscar="Buscar artículo, clave o proveedor…",
                       busca_extra=[f"{x.PRODUCTO} {x.MARCA} {x.NEGOCIACION} {x.PROVEEDOR if con_prov else ''}"
                                    for x in lista.itertuples()])
-        boton_descarga(lista, f"sc_xlsx_{yo or 'prog'}", re.sub(r"\W+", "_", vista.lower()).strip("_"))
+        boton_descarga(lista, f"sc_xlsx_{yo or 'prog'}{'_p' if por_prov else ''}",
+                       re.sub(r"\W+", "_", vista.lower()).strip("_") + ("_por_proveedor" if por_prov else ""),
+                       por_proveedor=por_prov)
 
 
 # ──────────────────────────────────────────────────────────────
