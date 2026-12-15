@@ -1622,22 +1622,29 @@ reg = exp_reg.groupby("REGIONES").agg(prov=("CVE", "nunique"), art=("ART_ID", "n
 # ──────────────────────────────────────────────────────────────
 # FECHA DE ALTA Y COMPRAS POR ARTÍCULO (Excel complementarios)
 # ──────────────────────────────────────────────────────────────
+@st.cache_data(max_entries=4, show_spinner=False)
+def leer_extra_local(ruta: str, modificado: float):
+    """leer_extra de una copia local; se vuelve a leer solo si el archivo cambia (`modificado`)."""
+    return leer_extra(Path(ruta).read_bytes())
+
+
 def leer_complementos():
-    """(altas, hojas de compras, avisos). Primero los vínculos link2/link3; de lo que falte, las copias locales."""
+    """(altas, hojas de compras, avisos). Primero los vínculos link2/link3 y después las copias locales.
+    Las fechas de alta se combinan: si un catálogo no trae un artículo (p. ej. uno de alta reciente que aún no está
+    en el de OneDrive), se toma la fecha de otro. Las compras se toman de la primera fuente que las tenga."""
     altas, hojas, avisos = None, [], []
-    # Cada fuente se lee solo si hace falta (la copia local no se abre si OneDrive ya trajo los dos archivos)
-    fuentes = [(f"OneDrive ({k})", lambda k_=k: descargar_excel(cfg_od[k_], bloque, html=True)[0])
+    fuentes = [(f"OneDrive ({k})", lambda k_=k: leer_extra(descargar_excel(cfg_od[k_], bloque, html=True)[0]))
                for k in LINKS_EXTRA if cfg_od.get(k)]
-    fuentes += [(a.name, lambda a_=a: a_.read_bytes()) for p in LOCALES_EXTRA for a in sorted(CARPETA.glob(p))]
+    fuentes += [(a.name, lambda a_=a: leer_extra_local(str(a_), a_.stat().st_mtime))
+                for p in LOCALES_EXTRA for a in sorted(CARPETA.glob(p))]
     for nombre, fuente in fuentes:
-        if altas is not None and hojas:
-            break
         try:
-            a_, h_ = leer_extra(fuente())
+            a_, h_ = fuente()
         except Exception as e:  # noqa: BLE001
             avisos.append(f"{nombre}: {motivo(e)}")
             continue
-        altas = altas if altas is not None else a_
+        if a_ is not None:
+            altas = a_ if altas is None else altas.combine_first(a_)
         hojas = hojas or h_
     return altas, hojas, avisos
 
