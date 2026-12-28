@@ -2659,9 +2659,7 @@ def vista_proveedor(yo):
 # VISTA DEL PROGRAMA COMPLETO (administrador)
 # ──────────────────────────────────────────────────────────────
 def vista_programa():
-    indice([("resumen", "Resumen"), ("ranking", "Listado Vigente"), ("regiones", "Cobertura")]
-           + ([("compras", "Presupuesto y compras"), ("antiguedad", "Más y menos comprados"),
-               ("sincompras", "Existencia y pedido")] if compras is not None else []))
+    indice([("resumen", "Resumen"), ("ranking", "Listado Vigente"), ("regiones", "Cobertura")])
     seccion("Resumen", "El programa de un vistazo.", "resumen")
     n_comp = int((prov_por_prod >= 2).sum())
 
@@ -2717,9 +2715,8 @@ def vista_programa():
                      for s, x in reg.sort_values(["art", "prov"], ascending=False).iterrows()]
             tabla(["Región", "Artículos", "Proveedores"], filas, numericas=(1, 2))
 
-    if compras is not None:
-        secciones_compras()
-    else:
+    # Las secciones de compras solo están en el tablero de cada proveedor; aquí se avisa si les faltan datos
+    if compras is None:
         st.write("")
         st.info("Para ver presupuesto contra compras, antigüedad y fecha de alta de los artículos falta "
                 + " y ".join(falta_extra) + ". Agrega sus vínculos en los secretos (`[onedrive]` link2 y link3) o "
