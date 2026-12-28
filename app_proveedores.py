@@ -1185,28 +1185,6 @@ def barras_ranking(valores, nombres, lugares, clave, color, unidad, colores=None
     mostrar(fig, clave)
 
 
-def mas_y_menos(serie: pd.Series, nombres: dict, clave, quien, unidad, n=10, resaltar=None, solo_mas=False):
-    """Dos tarjetas lado a lado: los n con más y los n con menos. Los empates quedan en orden alfabético.
-    resaltar: clave que va en el color de acento si aparece en alguna de las dos listas."""
-    serie = serie.loc[sorted(serie.index, key=lambda k: str(nombres.get(k, k)))]
-    lugares = serie.rank(ascending=False, method="min")
-    mas = serie.sort_values(ascending=False, kind="stable").head(n)
-    menos = serie.sort_values(ascending=True, kind="stable").head(n)
-    a, b = (st.container(), None) if solo_mas else st.columns(2, gap="medium")
-    for col_, lista, titulo, sufijo, color, sub, extra in [
-            (a, mas, f"{quien} con más {unidad}", "mas", T["verde"], f"Los {len(mas)} primeros lugares.",
-             f"Máximo: {serie.max():,.0f}"),
-            (b, menos, f"{quien} con menos {unidad}", "menos", T["oro"], f"Los {len(menos)} últimos lugares.",
-             f"Mínimo: {serie.min():,.0f}")][:1 if solo_mas else 2]:
-        with col_, tarjeta(titulo, f"{clave}_{sufijo}", sub, extra=extra):
-            barras_ranking(lista.values, [nombres.get(k, k) for k in lista.index], lugares[lista.index],
-                           f"g_{clave}_{sufijo}", color, unidad,
-                           colores=[T["acento"] if k == resaltar else color for k in lista.index])
-            empate = int((serie == serie.min()).sum())
-            if sufijo == "menos" and empate > n:
-                guia(f"<b>{empate}</b> tienen {serie.min():,.0f} {unidad}; aquí se muestran {n} en orden alfabético.")
-
-
 def titulo_todos(met, todos=False):
     """Título y explicación de la tarjeta de la gráfica; `todos` = sin botones Top 10 / 20 / 30."""
     if met == "Regiones":
@@ -1881,19 +1859,11 @@ def ranking_proveedor(yo):
 
 
 def ranking_programa():
-    """Quién tiene más y quién tiene menos: proveedores, productos y regiones."""
-    seccion("Listado Vigente", "Desglose de proveedores, productos y regiones del programa vigente.", "ranking")
-
-    met = selector_metrica("met_prog")
-    col, unidad, _, _ = METRICAS[met]
-    titulo, sub = titulo_todos(met, todos=True)
-    with tarjeta(titulo, "rk_todos_p", sub, extra=f"{N} proveedores"):
-        grafica_todos(col, unidad, "g_rk_todos_p", con_nombres=True, etiqueta="")
-
-    st.write("")
-    crit = selector_metrica("crit_prod", ["Proveedores", "Artículos", "Marcas"], default="Proveedores")
-    mas_y_menos(prods_m[{"Proveedores": "prov", "Artículos": "art", "Marcas": "marcas"}[crit]],
-                prods_m["nombre"].to_dict(), "rkpr", "Productos", crit.lower(), solo_mas=True)
+    """Todos los proveedores por número de artículos y, debajo, las regiones por número de proveedores."""
+    seccion("Artículos por proveedor", "Cuántos artículos vigentes tiene cada proveedor del programa.", "ranking")
+    with tarjeta("Todos los proveedores", "rk_todos_p", "De más a menos; desliza para verlos todos. Pasa el cursor sobre "
+                 "una barra para ver su detalle.", extra=f"{N} proveedores"):
+        grafica_top("art", "artículos", "g_rk_todos_p", N, con_nombres=True, etiqueta="")
 
     st.write("")
     orden_r = reg.sort_values(["prov", "art"], ascending=False)
@@ -2679,13 +2649,13 @@ def nombre_uo(t) -> str:
     return re.sub(r"\bDe\b", "de", t)
 
 
-def mapa_subregiones(sub: pd.DataFrame, reg_: pd.DataFrame, col, clave, alto=470):
+def mapa_subregiones(sub: pd.DataFrame, reg_: pd.DataFrame, clave, alto=470):
     """Cada región de su color; cada estado, en un tono más fuerte entre más cancelados suman sus subregiones."""
     gj = geo_estados()
     if not gj:
         st.caption(f"No encontré {MAPA.name}: el mapa no se puede dibujar.")
         return
-    por_estado = sub.groupby("ESTADO")[col].sum()
+    por_estado = sub.groupby("ESTADO")["PEDIDOS"].sum()
     tope = max(por_estado.max(), 1) if len(por_estado) else 1
     locs, colores, hover = [], [], []
     for f in gj["features"]:
@@ -2699,7 +2669,7 @@ def mapa_subregiones(sub: pd.DataFrame, reg_: pd.DataFrame, col, clave, alto=470
         colores.append(alfa(COLOR_REGION[s], round(.22 + .73 * por_estado.get(e, 0) / tope, 3)))
         subs = sub[sub.ESTADO == e]
         hover.append(f"<b>{e}</b> · {s} {REGIONES[s][0]}<br>"
-                     + ("<br>".join(f"{escape(x.NOMBRE)}: <b>{x.PEDIDOS:,} pedidos</b> · {dinero(x.IMPORTE)}"
+                     + ("<br>".join(f"{escape(x.NOMBRE)}: <b>{x.PEDIDOS:,} pedidos</b>"
                                     for x in subs.itertuples()) or "Sin cancelados registrados")
                      + f"<br>Total de la región: {int(reg_.at[s, 'PEDIDOS']):,} pedidos")
     n = len(locs)
@@ -2724,14 +2694,13 @@ def leer_cancelados(contenido: bytes) -> pd.DataFrame:
     """Un renglón por pedido, artículo y almacén, con la sigla de su región y su clave de pedido (PED)."""
     d = pd.read_excel(io.BytesIO(contenido))
     faltan = [c for c in ["CVE REGION", "CVE UO", "UNIDAD OPERATIVA", "AÑO", "PEDIDO", "TIPO", "CVE", "PROVEEDOR",
-                          "ART.", "ARTICULO", "ALMACEN", "VOLUMEN", "IMPORTE", "FECHA"] if c not in d]
+                          "ART.", "ARTICULO", "ALMACEN", "VOLUMEN", "FECHA"] if c not in d]
     if faltan:
         raise ValueError("al Excel de cancelados le faltan las columnas " + ", ".join(faltan))
     d["CVE"], d["ART_ID"] = clave_texto(d["CVE"]), clave_texto(d["ART."])
     d["SIGLA"] = d["CVE REGION"].map({clave: s for s, (_, clave, _) in REGIONES.items()})
     d["SUBREGION"] = d["UNIDAD OPERATIVA"].map(nombre_uo)
     d["PED"] = d[["CVE REGION", "CVE UO", "AÑO", "PEDIDO"]].astype(str).agg("-".join, axis=1)
-    d["IMPORTE"] = pd.to_numeric(d["IMPORTE"], errors="coerce").fillna(0)
     d["FECHA"] = pd.to_datetime(d["FECHA"], errors="coerce")
     return d
 
@@ -2757,24 +2726,22 @@ def excel_cancelados(d: pd.DataFrame) -> bytes:
     buf = io.BytesIO()
     with pd.ExcelWriter(buf, engine="openpyxl") as w:
         d.to_excel(w, index=False, sheet_name="Cancelados")
-        formato_hoja(w.sheets["Cancelados"], [16, 24, 10, 16, 12, 8, 44, 10, 44, 26, 11, 16], dinero_cols=(11,),
+        formato_hoja(w.sheets["Cancelados"], [16, 24, 10, 16, 12, 8, 44, 10, 44, 26, 11],
                      fecha_cols=(4,), color=P7420)
     return buf.getvalue()
 
 
-def barras_cancelados(d, col, clave):
-    """Barras horizontales de los proveedores con más cancelaciones (`col`: PEDIDOS o IMPORTE)."""
-    en_dinero = col == "IMPORTE"
+def barras_cancelados(d, clave):
+    """Barras horizontales de los proveedores (o artículos) con más pedidos cancelados."""
     fig = go.Figure(go.Bar(
-        x=d[col], y=unicas([f"#{i}  {corto(n, 30)}" for i, n in enumerate(d.NOMBRE, 1)]), orientation="h",
-        marker_color=T["acento"], text=[dinero_corto(v) if en_dinero else f"{v:,}" for v in d[col]],
+        x=d.PEDIDOS, y=unicas([f"#{i}  {corto(n, 30)}" for i, n in enumerate(d.NOMBRE, 1)]), orientation="h",
+        marker_color=T["acento"], text=[f"{v:,}" for v in d.PEDIDOS],
         textposition="outside", cliponaxis=False, textfont=dict(color=T["texto2"], size=11),
-        customdata=[[n, f"{p:,}", dinero(i)] for n, p, i in zip(d.NOMBRE, d.PEDIDOS, d.IMPORTE)],
-        hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]} pedidos cancelados<br>%{customdata[2]}"
-                      "<extra></extra>"))
+        customdata=[[n, f"{p:,}"] for n, p in zip(d.NOMBRE, d.PEDIDOS)],
+        hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]} pedidos cancelados<extra></extra>"))
     estilo(fig, max(240, 28 * len(d) + 40))
     fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", tickfont=dict(size=11, color=T["texto2"]))
-    fig.update_xaxes(visible=False, range=[0, max(d[col].max(), 1) * 1.25])
+    fig.update_xaxes(visible=False, range=[0, max(d.PEDIDOS.max(), 1) * 1.25])
     fig.update_layout(margin=dict(t=4, b=4, r=8))
     mostrar(fig, clave)
 
@@ -2783,78 +2750,69 @@ def seccion_cancelados(todos: pd.DataFrame):
     """Qué proveedores tienen más pedidos cancelados y, como complemento, en qué regiones se cancelan más."""
     anios = " y ".join(str(a) for a in sorted(todos["AÑO"].unique()))
     seccion("Pedidos cancelados", f"Pedidos de {anios} con situación «Cancelado» en el SIA, elaborados hasta el "
-            f"{fecha_larga(todos.FECHA.max())}. El importe es lo que se había pedido.", "cancelados")
-    c1, c2 = st.columns([2, 3], vertical_alignment="center")
-    met = c1.segmented_control("Ordenar por", ["Pedidos", "Importe"], default="Pedidos", key="can_met",
-                               label_visibility="collapsed") or "Pedidos"
-    col = met.upper()
+            f"{fecha_larga(todos.FECHA.max())}.", "cancelados")
     d = todos[todos.CVE.isin(m.index)]   # solo proveedores del Excel principal (hoja VIGENTES)
     nombres = {c: m.at[c, "nombre"] for c in d.CVE.unique()}
     if d.empty:
         md(f'<div class="lb-mas">{svg("ok", 16)}No hay pedidos cancelados de los proveedores del programa.</div>')
         return
-    cve = c2.selectbox("Proveedor", [""] + sorted(nombres, key=nombres.get), key="can_prov",
-                       label_visibility="collapsed",
+    cve = st.selectbox("Proveedor", [""] + sorted(nombres, key=nombres.get), key="can_prov",
+                       label_visibility="collapsed", width=420,
                        format_func=lambda c: "Todos los proveedores" if not c else f"{nombres[c]} · CVE {c}")
 
     def resumen(x, por):
-        return (x.groupby(por).agg(PEDIDOS=("PED", "nunique"), IMPORTE=("IMPORTE", "sum"), ARTS=("ART_ID", "nunique"),
-                                   PROVS=("CVE", "nunique")))
+        return (x.groupby(por).agg(PEDIDOS=("PED", "nunique"), ARTS=("ART_ID", "nunique")))
 
-    prov = resumen(d, "CVE").sort_values([col, "IMPORTE"], ascending=False).reset_index()
+    prov = resumen(d, "CVE").sort_values(["PEDIDOS", "ARTS"], ascending=False).reset_index()
     prov["NOMBRE"] = prov.CVE.map(nombres)
     v = d[d.CVE == cve] if cve else d
-    n_ped, imp = v.PED.nunique(), v.IMPORTE.sum()
+    n_ped = v.PED.nunique()
     r = resumen(v, "SIGLA").reindex(list(REGIONES), fill_value=0)
-    lider = r[col].idxmax()
-    md('<div class="kpis cuatro">' + "".join([
+    lider = r.PEDIDOS.idxmax()
+    md('<div class="kpis">' + "".join([
         kpi_html("Pedidos cancelados", f"{n_ped:,}", f"{v.ART_ID.nunique():,} artículos distintos", "alerta", P7420),
-        kpi_html("Importe cancelado", dinero_corto(imp), f"Promedio por pedido: {dinero_corto(imp / n_ped)}", "precio",
-                 P626),
-        kpi_html("Lugar por " + met.lower(), f"#{prov.index[prov.CVE == cve][0] + 1} de {len(prov)}",
+        kpi_html("Lugar por pedidos cancelados", f"#{prov.index[prov.CVE == cve][0] + 1} de {len(prov)}",
                  "Entre los proveedores con cancelados", "proveedor", P1255) if cve else
         kpi_html("Proveedores", f"{len(prov):,}", "Con al menos un pedido cancelado", "proveedor", P1255),
-        kpi_html("Región con más", REGIONES[lider][0], f"{r.at[lider, 'PEDIDOS']:,} pedidos · "
-                 f"{dinero_corto(r.at[lider, 'IMPORTE'])}", "mapa", P7421),
+        kpi_html("Región con más", REGIONES[lider][0], f"{r.at[lider, 'PEDIDOS']:,} pedidos cancelados", "mapa", P7421),
     ]) + "</div>")
 
     a, b = st.columns([2, 3], gap="medium")
     if cve:
-        with a, tarjeta("Artículos más cancelados", "can_graf_a", f"{escape(nombres[cve])} · por {met.lower()}."):
-            arts = resumen(v, "ART_ID").sort_values(col, ascending=False).head(12).reset_index()
+        with a, tarjeta("Artículos más cancelados", "can_graf_a", f"{escape(nombres[cve])} · por pedidos."):
+            arts = resumen(v, "ART_ID").sort_values("PEDIDOS", ascending=False).head(12).reset_index()
             arts["NOMBRE"] = arts.ART_ID.map(v.groupby("ART_ID")["ARTICULO"].first().str.strip().str.capitalize())
-            barras_cancelados(arts, col, "g_can_arts")
+            barras_cancelados(arts, "g_can_arts")
     else:
         with a, tarjeta("Proveedores con más cancelados", "can_graf", f"Los {min(12, len(prov))} primeros por "
-                        f"{met.lower()}.", extra=f"{len(prov):,} proveedores"):
-            barras_cancelados(prov.head(12), col, "g_can_prov")
+                        "pedidos.", extra=f"{len(prov):,} proveedores"):
+            barras_cancelados(prov.head(12), "g_can_prov")
     with b:
         if cve:
             ped = (v.groupby("PED").agg(NUM=("PEDIDO", "first"), FECHA=("FECHA", "first"), SIGLA=("SIGLA", "first"),
                                         UO=("UNIDAD OPERATIVA", "first"), TIPO=("TIPO", "first"),
-                                        ARTS=("ART_ID", "nunique"), IMPORTE=("IMPORTE", "sum"))
-                   .sort_values(["IMPORTE" if col == "IMPORTE" else "FECHA"], ascending=False))
-            with tarjeta("Pedidos cancelados del proveedor", "can_tabla_p", "Del de mayor importe al de menor." if
-                         col == "IMPORTE" else "Los más recientes primero.", extra=f"{len(ped):,} pedidos"):
-                tabla(["Pedido", "Región", "Fecha", "Artículos", "Importe"],
+                                        ARTS=("ART_ID", "nunique"))
+                   .sort_values("FECHA", ascending=False))
+            with tarjeta("Pedidos cancelados del proveedor", "can_tabla_p", "Los más recientes primero.", extra=f"{len(ped):,} pedidos"):
+                tabla(["Pedido", "Región", "Fecha", "Artículos"],
                       [[f"{x.NUM}<small>{escape(str(x.TIPO).capitalize())}</small>",
-                        f"{x.SIGLA}<small>{escape(str(x.UO))}</small>", fecha_corta(x.FECHA), f"{x.ARTS:,}",
-                        dinero(x.IMPORTE)] for x in ped.itertuples()], numericas=(3, 4), alto=420,
+                        f"{x.SIGLA}<small>{escape(str(x.UO))}</small>", fecha_corta(x.FECHA), f"{x.ARTS:,}"]
+                       for x in ped.itertuples()], numericas=(3,), alto=420,
                       buscar="Buscar pedido, región o unidad operativa…",
                       busca_extra=[REGIONES[x.SIGLA][0] if x.SIGLA in REGIONES else "" for x in ped.itertuples()])
         else:
             with tarjeta("Cancelados por proveedor", "can_tabla", "Elige un proveedor arriba para ver sus pedidos uno "
                          "por uno.", extra=f"{len(prov):,} proveedores"):
-                tabla(["Proveedor", "Pedidos", "Artículos", "Importe"],
+                tabla(["Proveedor", "Pedidos", "Artículos"],
                       [[f"{lugar(i)} {escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}",
-                        f"{x.ARTS:,}", dinero(x.IMPORTE)] for i, x in enumerate(prov.itertuples(), 1)],
-                      numericas=(1, 2, 3), alto=420, buscar="Buscar proveedor o clave…")
+                        f"{x.ARTS:,}"] for i, x in enumerate(prov.itertuples(), 1)],
+                      numericas=(1, 2), alto=420, buscar="Buscar proveedor o clave…")
         hoja = v.sort_values(["FECHA", "PED"], ascending=False)
         hoja = pd.DataFrame({
             "REGION": hoja.SIGLA.map(lambda s: REGIONES[s][0] if s in REGIONES else ""),
             "UNIDAD OPERATIVA": hoja["UNIDAD OPERATIVA"], "PEDIDO": hoja.PEDIDO, "TIPO": hoja.TIPO,
             "FECHA": hoja.FECHA.dt.date, "CVE": hoja.CVE, "PROVEEDOR": hoja.PROVEEDOR, "ART.": hoja.ART_ID,
-            "ARTICULO": hoja.ARTICULO, "ALMACEN": hoja.ALMACEN, "VOLUMEN": hoja.VOLUMEN, "IMPORTE": hoja.IMPORTE})
+            "ARTICULO": hoja.ARTICULO, "ALMACEN": hoja.ALMACEN, "VOLUMEN": hoja.VOLUMEN})
         st.download_button("Descargar en Excel", data=lambda: excel_cancelados(hoja), icon=":material/download:",
                            key="can_xlsx", file_name=f"pedidos_cancelados_{cve or 'todos'}_{hoy:%Y%m%d}.xlsx",
                            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
@@ -2863,37 +2821,36 @@ def seccion_cancelados(todos: pd.DataFrame):
     md(f'<div class="seccion" id="cancelados-region"><div>'
        f'<h2>Regiones con más pedidos cancelados</h2><p>Gerencia regional que hizo el pedido'
        f'{" · " + escape(nombres[cve]) if cve else ""}.</p></div></div>')
-    orden = r.sort_values([col, "IMPORTE"], ascending=False)
+    orden = r.sort_values(["PEDIDOS", "ARTS"], ascending=False)
     a, b = st.columns([3, 2], gap="medium")
-    sub = resumen(v, ["SIGLA", "SUBREGION"]).sort_values([col, "IMPORTE"], ascending=False).reset_index()
+    sub = resumen(v, ["SIGLA", "SUBREGION"]).sort_values(["PEDIDOS", "ARTS"], ascending=False).reset_index()
     sub["NOMBRE"] = sub.SUBREGION
     _n = sub.SUBREGION.map(norm_txt)
     sub["ESTADO"] = _n.map(UO_ESTADO).fillna(_n.map(ESTADO_NORM))
-    total = r[col].sum() or 1
+    total = r.PEDIDOS.sum() or 1
     with a:
         with tarjeta("Mapa de cancelados", "can_mapa", "Un color por región; el tono más fuerte marca los estados con más "
-                     f"{'pedidos cancelados' if met == 'Pedidos' else 'importe cancelado'}. Pasa el cursor para ver sus "
+                     "pedidos cancelados. Pasa el cursor para ver sus "
                      "subregiones.", extra=[f"{int((r.PEDIDOS > 0).sum())} de {len(REGIONES)} regiones",
                                             f"{len(sub)} subregiones"]):
-            mapa_subregiones(sub, r, col, "g_can_mapa")
+            mapa_subregiones(sub, r, "g_can_mapa")
     with b:
-        with tarjeta("Detalle por región y subregión", "can_tabla_r", f"De más a menos {met.lower()}. Subregión = unidad "
+        with tarjeta("Detalle por región y subregión", "can_tabla_r", "De más a menos pedidos. Subregión = unidad "
                      "operativa."):
             filas, busca = [], []
             for s, x in orden.iterrows():
                 c = COLOR_REGION[s]
                 filas.append([f'<span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:{c};'
                               f'margin-right:8px;vertical-align:-1px"></span><b>{s} · {escape(REGIONES[s][0])}</b>',
-                              f"<b>{int(x.PEDIDOS):,}</b>", f"<b>{pct_txt(x[col] / total)}</b>",
-                              f"<b>{dinero(x.IMPORTE)}</b>"])
+                              f"<b>{int(x.PEDIDOS):,}</b>", f"<b>{pct_txt(x.PEDIDOS / total)}</b>"])
                 hijas = sub[sub.SIGLA == s]
                 busca.append(" ".join(hijas.NOMBRE))
                 for y in hijas.itertuples():
                     filas.append([f'<span style="display:inline-block;border-left:3px solid {alfa(c, .55)};margin-left:5px;'
                                   f'padding-left:12px;font-weight:400">{escape(y.NOMBRE)}</span>', f"{y.PEDIDOS:,}",
-                                  pct_txt(getattr(y, col) / total), dinero(y.IMPORTE)])
+                                  pct_txt(y.PEDIDOS / total)])
                     busca.append(f"{s} {REGIONES[s][0]}")
-            tabla(["Región / subregión", "Pedidos", "% del total", "Importe"], filas, numericas=(1, 2, 3), alto=430,
+            tabla(["Región / subregión", "Pedidos", "% del total"], filas, numericas=(1, 2), alto=430,
                   buscar="Buscar región o subregión…", busca_extra=busca)
 
 
@@ -2903,7 +2860,7 @@ def seccion_cancelados(todos: pd.DataFrame):
 def vista_programa():
     cancelados, aviso_can = cargar_cancelados()
     hay_can = cancelados is not None and not cancelados.empty
-    indice([("resumen", "Resumen"), ("ranking", "Listado Vigente"), ("regiones", "Cobertura")]
+    indice([("resumen", "Resumen"), ("ranking", "Artículos por proveedor"), ("regiones", "Cobertura")]
            + ([("cancelados", "Pedidos cancelados")] if hay_can else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
     n_comp = int((prov_por_prod >= 2).sum())
