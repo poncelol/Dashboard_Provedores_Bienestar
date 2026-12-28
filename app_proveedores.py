@@ -1200,11 +1200,14 @@ def mas_y_menos(serie: pd.Series, nombres: dict, clave, quien, unidad, n=10, res
                 guia(f"<b>{empate}</b> tienen {serie.min():,.0f} {unidad}; aquí se muestran {n} en orden alfabético.")
 
 
-def titulo_todos(met):
-    """Título y explicación de la tarjeta de la gráfica de todos los proveedores."""
+def titulo_todos(met, todos=False):
+    """Título y explicación de la tarjeta de la gráfica; `todos` = sin botones Top 10 / 20 / 30."""
     if met == "Regiones":
         return ("Proveedores según cuántas regiones cubren",
                 "Cada barra cuenta cuántos proveedores llegan a ese número de gerencias regionales (12 = todo el país).")
+    if todos:
+        return (f"Todos los proveedores por {met.lower()}",
+                "De más a menos; desliza para verlos todos. Pasa el cursor sobre una barra para ver su detalle.")
     return (f"Los primeros lugares por {met.lower()}",
             "Elige cuántos ver. Pasa el cursor sobre una barra para ver el detalle de ese proveedor.")
 
@@ -1249,7 +1252,9 @@ def grafica_todos(col, unidad, clave, resaltar=None, con_nombres=False, etiqueta
     if col == "regiones":
         grafica_regiones(clave, resaltar, con_nombres, etiqueta)
         return
-    grafica_top(col, unidad, clave, selector_top(f"top_{clave}"), resaltar, con_nombres, etiqueta)
+    # Vista del administrador: siempre todos; en la de un proveedor se elige cuántos ver
+    n = N if con_nombres else selector_top(f"top_{clave}")
+    grafica_top(col, unidad, clave, n, resaltar, con_nombres, etiqueta)
 
 
 TOPS = ["Top 10", "Top 20", "Top 30", "Todos"]
@@ -1319,7 +1324,11 @@ def grafica_top(col, unidad, clave, n, resaltar=None, con_nombres=False, etiquet
     fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", tickfont=dict(size=11, color=T["texto2"]))
     fig.update_xaxes(visible=False, range=[0, max(max(vals), 1) * 1.18])
     fig.update_layout(margin=dict(t=4, b=4, r=8), bargap=.25)
-    mostrar(fig, clave)
+    if con_nombres:   # todos los proveedores: la gráfica se desliza dentro de la tarjeta
+        with st.container(height=600, border=False):
+            mostrar(fig, clave)
+    else:
+        mostrar(fig, clave)
     arriba = s.iloc[:n].sum()
     guia(("Todos los proveedores suman" if n >= N else f"Los {n} primeros lugares suman")
          + f" <b>{arriba:,} {unidad}</b>"
@@ -1863,11 +1872,11 @@ def ranking_proveedor(yo):
 
 def ranking_programa():
     """Quién tiene más y quién tiene menos: proveedores, productos y regiones."""
-    seccion("Ranking y comparativas", "Quién tiene más y quién tiene menos en cada indicador.", "ranking")
+    seccion("Comparativa del programa", "Quién tiene más y quién tiene menos en cada indicador.", "ranking")
 
     met = selector_metrica("met_prog")
     col, unidad, _, _ = METRICAS[met]
-    titulo, sub = titulo_todos(met)
+    titulo, sub = titulo_todos(met, todos=True)
     with tarjeta(titulo, "rk_todos_p", sub, extra=f"{N} proveedores"):
         grafica_todos(col, unidad, "g_rk_todos_p", con_nombres=True, etiqueta="")
 
@@ -2643,7 +2652,7 @@ def vista_proveedor(yo):
 # VISTA DEL PROGRAMA COMPLETO (administrador)
 # ──────────────────────────────────────────────────────────────
 def vista_programa():
-    indice([("resumen", "Resumen"), ("ranking", "Ranking y comparativas"), ("regiones", "Cobertura")]
+    indice([("resumen", "Resumen"), ("ranking", "Comparativa del programa"), ("regiones", "Cobertura")]
            + ([("compras", "Presupuesto y compras"), ("antiguedad", "Más y menos comprados"),
                ("sincompras", "Existencia y pedido")] if compras is not None else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
