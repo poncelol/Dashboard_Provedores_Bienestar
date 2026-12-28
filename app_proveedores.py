@@ -1879,7 +1879,7 @@ def ranking_proveedor(yo):
 
 def ranking_programa():
     """Quién tiene más y quién tiene menos: proveedores, productos y regiones."""
-    seccion("Comparativa del programa", "Quién tiene más y quién tiene menos en cada indicador.", "ranking")
+    seccion("Listado Vigente", "Desglose de proveedores, productos y regiones del programa vigente.", "ranking")
 
     met = selector_metrica("met_prog")
     col, unidad, _, _ = METRICAS[met]
@@ -2659,7 +2659,7 @@ def vista_proveedor(yo):
 # VISTA DEL PROGRAMA COMPLETO (administrador)
 # ──────────────────────────────────────────────────────────────
 def vista_programa():
-    indice([("resumen", "Resumen"), ("ranking", "Comparativa del programa"), ("regiones", "Cobertura")]
+    indice([("resumen", "Resumen"), ("ranking", "Listado Vigente"), ("regiones", "Cobertura")]
            + ([("compras", "Presupuesto y compras"), ("antiguedad", "Más y menos comprados"),
                ("sincompras", "Existencia y pedido")] if compras is not None else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
