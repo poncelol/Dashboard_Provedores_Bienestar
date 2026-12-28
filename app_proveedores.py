@@ -648,6 +648,10 @@ details.kpi-det .nombres::-webkit-scrollbar-thumb { background: var(--borde); bo
 
 /* Lectura rápida */
 .hallazgos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; }
+.hallazgos > .hz:only-child { grid-column: 1 / -1; align-items: center; }   /* uno solo: ocupa todo el renglón */
+/* Sin desplazamiento horizontal: ni en la página ni en la gráfica que se desliza hacia abajo */
+[data-testid="stMain"], div[class*="st-key-desliza_"],
+[data-testid="stLayoutWrapper"]:has(> div[class*="st-key-desliza_"]) { overflow-x: hidden !important; }
 .hz { display: flex; gap: 12px; align-items: flex-start; padding: 16px; font-size: .9rem; color: var(--texto2);
   border: 1.5px solid var(--c) !important; border-left-width: 5px !important; line-height: 1.45; }
 .hz .ico { width: 38px; height: 38px; border-radius: 50%; flex-shrink: 0; display: grid; place-items: center;
@@ -1325,7 +1329,10 @@ def grafica_top(col, unidad, clave, n, resaltar=None, con_nombres=False, etiquet
     fig.update_xaxes(visible=False, range=[0, max(max(vals), 1) * 1.18])
     fig.update_layout(margin=dict(t=4, b=4, r=8), bargap=.25)
     if con_nombres:   # todos los proveedores: la gráfica se desliza dentro de la tarjeta
-        with st.container(height=600, border=False):
+        fig.update_layout(dragmode=False)
+        fig.update_xaxes(fixedrange=True)
+        fig.update_yaxes(fixedrange=True)
+        with st.container(height=600, border=False, key=f"desliza_{clave}"):
             mostrar(fig, clave)
     else:
         mostrar(fig, clave)
