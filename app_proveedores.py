@@ -2827,7 +2827,6 @@ def seccion_cancelados(todos: pd.DataFrame):
     sub["NOMBRE"] = sub.SUBREGION
     _n = sub.SUBREGION.map(norm_txt)
     sub["ESTADO"] = _n.map(UO_ESTADO).fillna(_n.map(ESTADO_NORM))
-    total = r.PEDIDOS.sum() or 1
     with a:
         with tarjeta("Mapa de cancelados", "can_mapa", "Un color por región; el tono más fuerte marca los estados con más "
                      "pedidos cancelados. Pasa el cursor para ver sus "
@@ -2842,15 +2841,14 @@ def seccion_cancelados(todos: pd.DataFrame):
                 c = COLOR_REGION[s]
                 filas.append([f'<span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:{c};'
                               f'margin-right:8px;vertical-align:-1px"></span><b>{s} · {escape(REGIONES[s][0])}</b>',
-                              f"<b>{int(x.PEDIDOS):,}</b>", f"<b>{pct_txt(x.PEDIDOS / total)}</b>"])
+                              f"<b>{int(x.PEDIDOS):,}</b>"])
                 hijas = sub[sub.SIGLA == s]
                 busca.append(" ".join(hijas.NOMBRE))
                 for y in hijas.itertuples():
                     filas.append([f'<span style="display:inline-block;border-left:3px solid {alfa(c, .55)};margin-left:5px;'
-                                  f'padding-left:12px;font-weight:400">{escape(y.NOMBRE)}</span>', f"{y.PEDIDOS:,}",
-                                  pct_txt(y.PEDIDOS / total)])
+                                  f'padding-left:12px;font-weight:400">{escape(y.NOMBRE)}</span>', f"{y.PEDIDOS:,}"])
                     busca.append(f"{s} {REGIONES[s][0]}")
-            tabla(["Región / subregión", "Pedidos", "% del total"], filas, numericas=(1, 2), alto=430,
+            tabla(["Región / subregión", "Pedidos"], filas, numericas=(1,), alto=430,
                   buscar="Buscar región o subregión…", busca_extra=busca)
 
 
