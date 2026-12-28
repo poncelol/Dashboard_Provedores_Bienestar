@@ -1575,7 +1575,6 @@ for c, f in [("mediana", "median"), ("minimo", "min"), ("maximo", "max")]:
     precios[c] = grp["precio"].transform(f)
 precios["BASE"] = "pza"
 precios["PRODUCTO"] = precios["PROD"].map(nombre_prod)
-precios["NOMBRE_GRUPO"] = grp["ARTICULO"].transform(lambda s_: min(s_, key=len))   # nombre para la vista general
 precios["ETIQUETA"] = precios.ARTICULO.str.title() + " · " + precios.CONT_TXT
 precios["posicion"] = [posicion_rango(p, a, b) for p, a, b in zip(precios.precio, precios.minimo, precios.maximo)]
 
@@ -1587,18 +1586,6 @@ _regs = unicos.groupby("CVE")["REGIONES"].agg(lambda s: sorted({r for t in s for
 m["regiones"] = _regs.map(len)
 m["nacional"] = unicos.groupby("CVE")["ALCANCE"].agg(lambda s: (s == "Nacional").any())
 
-# Texto para el buscador, separado por rubro: así se puede buscar a cualquier proveedor por lo que sea
-RUBROS = ["Proveedor", "Producto", "Marca", "Región", "Artículo"]
-_unir = lambda s: " | ".join(sorted(set(s)))   # noqa: E731
-BUSCA = pd.DataFrame({
-    "Proveedor": m.nombre + " | " + m.razon + " | " + m.index.to_series(),
-    "Producto": unicos.groupby("CVE")["PRODUCTO"].agg(_unir),
-    "Marca": unicos.groupby("CVE")["MARCA"].agg(_unir),
-    "Región": _regs.map(lambda rs: " | ".join(f"{s} {REGIONES[s][0]}" for s in rs)
-                        + (" | Nacional" if len(rs) == len(REGIONES) else "")),
-    "Artículo": unicos.groupby("CVE")["ARTICULO"].agg(_unir),
-}).reindex(m.index).fillna("")
-BUSCA_NORM = BUSCA.map(lambda t: unicodedata.normalize("NFD", t).encode("ascii", "ignore").decode().lower())
 m["rango_art"] = en_rangos(m["art"], RANGOS_ART).astype(str)
 m["rango_reg"] = en_rangos(m["regiones"], RANGOS_REG).astype(str)
 N = len(m)
@@ -1874,67 +1861,15 @@ def ranking_proveedor(yo):
         mostrar(fig, "g_rk_prods")
 
 
-# Botones de la tabla de proveedores -> columna por la que se ordena (None = alfabético)
-ORDEN_PROV = {"Artículos": "art", "Productos": "prod", "Marcas": "marcas", "Regiones": "regiones",
-              "Nombre (A a la Z)": None}
-
-
 def ranking_programa():
-    """Buscador de proveedores y quién tiene más y quién tiene menos: proveedores, productos y regiones."""
-    seccion("Ranking y comparativas", "Busca a cualquier proveedor por nombre, CVE, producto, marca, región o artículo "
-            "y ve su lugar en cada indicador; abajo, quién tiene más y quién tiene menos.", "ranking")
+    """Quién tiene más y quién tiene menos: proveedores, productos y regiones."""
+    seccion("Ranking y comparativas", "Quién tiene más y quién tiene menos en cada indicador.", "ranking")
 
-    # Los botones ordenan la tabla de mayor a menor en esa columna; el buscador filtra mientras se escribe
-    orden_por = st.session_state.get("orden_prov") or "Artículos"
-    col_orden = ORDEN_PROV[orden_por]
-    with tarjeta("Buscar proveedor", "busca", "Escribe cualquier dato: nombre, CVE, razón social, producto, marca, "
-                 "región o artículo. Al hacer clic en el buscador aparecen sugerencias por rubro. Cada botón muestra "
-                 "su indicador de mayor a menor.", extra=[f"{N} proveedores", f"Orden: {orden_por.lower()}"]):
-        st.segmented_control("Ordenar por", list(ORDEN_PROV), default="Artículos", key="orden_prov",
-                             label_visibility="collapsed")
-        orden = m.sort_values([f"rk_{col_orden}", "nombre"]) if col_orden else m.sort_values("nombre")
-        # Cada botón muestra solo su apartado: el proveedor y la columna de ese indicador (por nombre: sus artículos)
-        col_ver = col_orden or "art"
-        et_ver = next(e for e, (c, *_) in METRICAS.items() if c == col_ver)
-        filas = [[escape(x.nombre) + f"<small>CVE {escape(cve)}</small>", f"{x[col_ver]:,}{lugar(x[f'rk_{col_ver}'])}"]
-                 for cve, x in orden.iterrows()]
-        flecha = f'{svg("flecha", 12)}</span>'
-        cab = ([f'<span class="ordenada">Proveedor{flecha}', et_ver] if col_orden is None
-               else ["Proveedor", f'<span class="ordenada">{et_ver}{flecha}'])
-
-        def desc(serie):
-            return serie.sort_values(ascending=False)
-
-        sugerencias = {
-            "Proveedor": (desc(m.set_index("nombre")["art"]), "art."),
-            "Producto": (desc(prods_m.set_index("nombre")["prov"]), "prov."),
-            "Marca": (desc(unicos.groupby("MARCA")["CVE"].nunique()), "prov."),
-            "Región": (desc(pd.Series({REGIONES[s_][0]: int(reg.at[s_, "prov"]) for s_ in REGIONES})), "prov."),
-            "Artículo": (desc(unicos.groupby("ARTICULO")["CVE"].nunique()), "prov."),
-        }
-        tabla(cab, filas, numericas=(1,), alto=420,
-              buscar="Buscar proveedor: nombre, CVE, producto, marca, región o artículo…",
-              busca_extra=[" | ".join(BUSCA.loc[cve]) for cve in orden.index], sugerencias=sugerencias)
-
-        c1, c2 = st.columns([3, 2], vertical_alignment="bottom")
-        sel = c1.selectbox("Resaltar en las gráficas", [""] + sorted(m.index, key=lambda c: m.at[c, "nombre"]),
-                           key="resaltar", format_func=lambda c: "Ninguno (escribe para buscar)" if not c
-                           else f"{m.at[c, 'nombre']} · CVE {c}") or None
-        c2.button("Abrir su tablero", icon=":material/open_in_new:", key="abrir", width="stretch", disabled=not sel,
-                  on_click=lambda c=sel: st.session_state.update(ver=c))
-
-    st.write("")
-    if sel:
-        md(f'<div class="guia">{svg("proveedor", 16)}<span>Lugar de <b>{escape(m.at[sel, "nombre"])}</b> en cada '
-           f'indicador; en las gráficas aparece en color.</span></div>')
-        tarjetas_lugar(sel)
     met = selector_metrica("met_prog")
     col, unidad, _, _ = METRICAS[met]
     titulo, sub = titulo_todos(met)
-    with tarjeta(titulo, "rk_todos_p", sub,
-                 extra=f"{m.at[sel, 'nombre']}: #{int(m.at[sel, f'rk_{col}'])}" if sel else f"{N} proveedores"):
-        grafica_todos(col, unidad, "g_rk_todos_p", resaltar=sel, con_nombres=True,
-                      etiqueta=corto(m.at[sel, "nombre"], 24) if sel else "")
+    with tarjeta(titulo, "rk_todos_p", sub, extra=f"{N} proveedores"):
+        grafica_todos(col, unidad, "g_rk_todos_p", con_nombres=True, etiqueta="")
 
     st.write("")
     crit = selector_metrica("crit_prod", ["Proveedores", "Artículos", "Marcas"], default="Proveedores")
@@ -1943,200 +1878,10 @@ def ranking_programa():
 
     st.write("")
     orden_r = reg.sort_values(["prov", "art"], ascending=False)
-    regs_sel = set(_regs[sel]) if sel else set()
     with tarjeta("Regiones de más a menos proveedores", "rk_reg", "Los nacionales cuentan en todas las regiones.",
                  extra=f"{len(REGIONES)} regiones"):
         barras_ranking(orden_r.prov.values, [f"{s} · {REGIONES[s][0]}" for s in orden_r.index],
-                       orden_r.prov.rank(ascending=False, method="min"), "g_rk_reg", T["acento"], "proveedores",
-                       colores=[T["acento"] if not sel or s in regs_sel else alfa(T["acento"], .3)
-                                for s in orden_r.index])
-        if sel:
-            guia(f"En color fuerte, las regiones a las que llega <b>{escape(m.at[sel, 'nombre'])}</b>.")
-
-
-# ──────────────────────────────────────────────────────────────
-# COMPARAR POR PRODUCTO O ARTÍCULO (administrador)
-# ──────────────────────────────────────────────────────────────
-def chip_dif(pct):
-    """Diferencia contra la mediana: verde si es más barato, rojo si es más caro."""
-    if pd.isna(pct):
-        return "–"
-    clase = "bajo" if pct < -2 else "alto" if pct > 2 else "medio"
-    return f'<span class="chip {clase}">{pct:+.0f}%</span>'
-
-
-def frente_mediana(v, mediana):
-    """Texto corto de cuánto se aleja un precio de la mediana."""
-    pct = (v / mediana - 1) * 100
-    if abs(pct) < 2:
-        return "en la mediana"
-    return f"{abs(pct):.0f}% {'menos' if pct < 0 else 'más'} que la mediana"
-
-
-def color_precio(v, mediana):
-    """Verde: más barato que la mediana; dorado: en la mediana; rojo: más caro."""
-    pct = (v / mediana - 1) * 100
-    return T["ok"] if pct <= -2 else T["alerta"] if pct >= 2 else T["oro"]
-
-
-def leyenda_precios(resaltado=None, secundario=None):
-    items = [(T["ok"], "Más barato que la mediana"), (T["oro"], "En la mediana"), (T["alerta"], "Más caro que la mediana")]
-    if resaltado:
-        items.append((T["acento"], resaltado))
-    html = "".join(f'<span><i style="background:{alfa(c, .75) if c != T["acento"] else c}"></i>{escape(t)}</span>'
-                   for c, t in items)
-    if secundario:
-        html += (f'<span><i style="background:transparent;border:2px solid {T["acento"]}"></i>'
-                 f'{escape(secundario)}</span>')
-    md(f'<div class="leyenda">{html}</div>')
-
-
-def partir(texto, n=26):
-    """Parte un nombre largo en dos renglones (en el espacio más cercano a la mitad) para que se lea completo."""
-    texto = str(texto)
-    if len(texto) <= n:
-        return escape(texto)
-    espacios = [i for i, ch in enumerate(texto) if ch == " "]
-    if not espacios:
-        return escape(corto(texto, n))
-    i = min(espacios, key=lambda k: abs(k - len(texto) / 2))
-    return escape(corto(texto[:i], n + 4)) + "<br>" + escape(corto(texto[i + 1:], n + 4))
-
-
-def renglones(texto, n=30):
-    """Texto completo en varios renglones de hasta n letras (corta en espacios): no se pierde nada del nombre."""
-    lineas, actual = [], ""
-    for w in str(texto).split():
-        if actual and len(actual) + 1 + len(w) > n:
-            lineas.append(actual)
-            actual = w
-        else:
-            actual = f"{actual} {w}".strip()
-    return "<br>".join(escape(x) for x in lineas + [actual] if x)
-
-
-def grafica_precios(etiquetas, precios_, base, clave, mediana, hover=None, resaltar=None, secundarios=None):
-    """Barras horizontales de precio por unidad, del más barato (arriba) al más caro, con la mediana punteada.
-    Cada barra dice su precio y cuánto se aleja de la mediana; el color indica si es más barato o más caro.
-    resaltar: índices que van en el color de acento; secundarios: índices con contorno de acento."""
-    resaltar, secundarios = set(resaltar or []), set(secundarios or [])
-    colores = [T["acento"] if i in resaltar else alfa(color_precio(v, mediana), .75) for i, v in enumerate(precios_)]
-    bordes = [T["acento"] if i in secundarios and i not in resaltar else "rgba(0,0,0,0)" for i in range(len(precios_))]
-    tope = max(precios_)
-    fig = go.Figure(go.Bar(
-        x=precios_, y=etiquetas, orientation="h", marker=dict(color=colores, line=dict(color=bordes, width=2.5)),
-        customdata=hover or etiquetas, hovertemplate="<b>%{customdata}</b><br>$%{x:,.2f} por " + base + "<extra></extra>"))
-    # Cifras en una columna alineada después de la barra más larga: la línea de la mediana nunca las cruza
-    fig.add_trace(go.Scatter(
-        x=[tope * 1.04] * len(precios_), y=etiquetas, mode="text", textposition="middle right", cliponaxis=False,
-        text=[f"<b>${v:,.2f}</b>  ·  {frente_mediana(v, mediana)}" for v in precios_],
-        textfont=dict(color=[color_precio(v, mediana) if i not in resaltar else T["acento"]
-                             for i, v in enumerate(precios_)], size=12), hoverinfo="skip"))
-    # Detrás de las barras y del texto, para que la línea no tape las cifras
-    fig.add_shape(type="line", x0=mediana, x1=mediana, y0=0, y1=1, yref="paper", layer="below",
-                  line=dict(dash="dot", width=2, color=T["texto3"]))
-    fig.add_annotation(x=mediana, y=1, yref="paper", yshift=14, xanchor="right", xshift=-4, showarrow=False,
-                       text=f"Mediana: <b>${mediana:,.2f}</b> por {base}", font=dict(color=T["texto2"], size=12))
-    # El alto crece con los renglones de cada etiqueta (los nombres largos ocupan varios)
-    estilo(fig, max(240, sum(30 + 16 * (e.count("<br>") + 1) for e in etiquetas) + 70))
-    fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", tickfont=dict(size=12, color=T["texto"]))
-    fig.update_xaxes(visible=False, range=[0, tope * 1.85])
-    fig.update_layout(margin=dict(t=36, b=4, r=8), bargap=.35)
-    fig.update_shapes(y1=1)
-    mostrar(fig, clave)
-
-
-def comparar_articulo():
-    u = unicos.assign(clave=unicos.CVE + "|" + unicos.ART_ID).sort_values(["ARTICULO", "PROV_CORTO"])
-    fila = u.set_index("clave")
-    sel = st.selectbox("Artículo", list(u.clave), key="cmp_art",
-                       format_func=lambda k: f"{fila.at[k, 'ARTICULO']} · {fila.at[k, 'PROV_CORTO']} · "
-                                             f"ART. {fila.at[k, 'ART_ID']}")
-    a = fila.loc[sel]
-    pares = u[(u.PROD == a.PROD) & (u.BASE == a.BASE) & u.PRECIO_U.notna()].copy()
-    if pd.isna(a.PRECIO_U) or len(pares) < 2:
-        guia(f"<b>{escape(a.ARTICULO)}</b> no tiene otros artículos de <b>{escape(a.PRODUCTO)}</b> con precio por "
-             "unidad para compararlo.")
-        return
-    # Solo se comparan artículos iguales. Lo más justo es la misma presentación (mismo gramaje o litraje por pieza);
-    # si se incluyen otras presentaciones, el precio se lleva a kg / L / pza para ponerlas en la misma escala.
-    iguales = similares(a, pares) | (pares.clave == sel)
-    if iguales.sum() < 2:
-        guia(f"Ningún otro proveedor tiene un artículo igual a <b>{escape(a.ARTICULO)}</b> para compararlo.")
-        return
-    misma = iguales & ((pares.CONTENIDO - a.CONTENIDO).abs() < 1e-6)
-    cont = presentacion(1, a.GRAM, a.UM).replace("1 × ", "")
-    # Solo artículos iguales; si todos tienen la misma presentación se compara por pieza, si no, por kg / L / pza
-    modo = "misma" if misma.sum() == iguales.sum() else "iguales"
-    pares = pares[iguales].copy()
-    pares["lugar"] = pares.PRECIO_U.rank(method="min")
-    mediana = pares.PRECIO_U.median()
-    pares["dif"] = (pares.PRECIO_U / a.PRECIO_U - 1) * 100
-    k, n = int(pares.loc[pares.clave == sel, "lugar"].iat[0]), len(pares)
-    n_prov = pares.CVE.nunique()
-    dif_med = (a.PRECIO_U / mediana - 1) * 100
-
-    md('<div class="kpis cuatro">' + "".join([
-        kpi_html("Costo unitario", dinero(a.COSTO_UNIT), f"{escape(a.PRESENTACION)} · {escape(a.MARCA)}", "precio", P626),
-        kpi_html(f"Precio por {a.BASE}", precio_u(a.PRECIO_U, a.BASE), f"Mediana: {precio_u(mediana, a.BASE)}",
-                 "balanza", P7420),
-        kpi_html("Lugar por precio", f"#{k} de {n}", "1 = el más barato por unidad", "rangos", P1255),
-        kpi_html("Frente a la mediana", f"{dif_med:+.0f}%", "más barato" if dif_med < 0 else "más caro" if dif_med > 0
-                 else "igual a la mediana", "rangos", P7421),
-    ]) + "</div>")
-    if modo == "misma":
-        txt = (f"<b>{n - 1}</b> artículos iguales en la misma presentación ({escape(cont)}): como el contenido es el "
-               f"mismo, el más barato por {a.BASE} también es el más barato por pieza.")
-    else:
-        txt = (f"<b>{n - 1}</b> artículos iguales en distintas presentaciones. Como cambia el contenido, se compara "
-               f"el precio por {a.BASE} (costo de una pieza ÷ su contenido); los empaques grandes suelen salir más "
-               "baratos por unidad.")
-    guia(f"<b>{escape(a.ARTICULO)}</b> de <b>{escape(a.PROV_CORTO)}</b> frente a {txt} ({n_prov} proveedores)")
-
-    orden = pares.sort_values(["PRECIO_U", "ARTICULO"])
-    if len(orden) > 35:   # muchos artículos: los 15 más baratos y los que están alrededor del elegido
-        pos = list(orden.clave).index(sel)
-        ver = set(range(15)) | set(range(max(0, pos - 6), min(len(orden), pos + 7)))
-        orden = orden.iloc[sorted(ver)]
-    a_, b_ = st.columns([3, 2], gap="medium")
-    with a_:
-        with tarjeta(f"Precio por {a.BASE}: artículo elegido frente a los demás", "cmp_a_graf",
-                     "Arriba, el más barato; la línea punteada es la mediana de todos.", extra=f"#{k} de {n}"):
-            leyenda_precios(resaltado="Artículo elegido", secundario=f"Otros artículos de {a.PROV_CORTO}")
-            et = unicas([f"<b>#{int(x.lugar)}</b>  {renglones(x.ARTICULO, 30)}<br>"
-                         f"<span style='font-size:11px'>{escape(x.PROV_CORTO)}</span>"
-                         for x in orden.itertuples()])
-            filas_o = list(orden.itertuples())
-            grafica_precios(et, list(orden.PRECIO_U), a.BASE, "g_cmp_a", mediana,
-                            hover=[f"{x.ARTICULO} · {x.PROV_CORTO}" for x in filas_o],
-                            resaltar=[i for i, x in enumerate(filas_o) if x.clave == sel],
-                            secundarios=[i for i, x in enumerate(filas_o) if x.CVE == a.CVE])
-            if len(orden) < n:
-                guia(f"Se muestran los 15 más baratos y los cercanos al elegido; la tabla tiene los {n}.")
-    with b_:
-        por_prov = pares.groupby("CVE").PRECIO_U.min().sort_values()
-        with tarjeta("Mejor precio de cada proveedor", "cmp_a_prov", f"Su artículo más barato por {a.BASE} en este "
-                     "producto.", extra=f"{n_prov} proveedores"):
-            barras_ranking(list(por_prov.values), [m.at[c, "nombre"] for c in por_prov.index],
-                           por_prov.rank(method="min"), "g_cmp_a_prov", T["verde"], f"$ por {a.BASE}",
-                           colores=[T["acento"] if c == a.CVE else alfa(T["verde"], .7) for c in por_prov.index])
-    st.write("")
-    with tarjeta("Todos los artículos comparables", "cmp_a_tabla", "La diferencia es contra el artículo elegido.",
-                 extra=f"{n} artículos"):
-        filas = [[lugar(x.lugar), (f"<b>{escape(x.ARTICULO)}</b>" if x.clave == sel else escape(x.ARTICULO))
-                  + f"<small>ART. {escape(x.ART_ID)}</small>", escape(x.PROV_CORTO), escape(x.MARCA),
-                  escape(x.PRESENTACION), dinero(x.COSTO_UNIT), precio_u(x.PRECIO_U, x.BASE),
-                  '<span class="chip">Elegido</span>' if x.clave == sel else chip_dif(x.dif)]
-                 for x in pares.sort_values(["PRECIO_U", "ARTICULO"]).itertuples()]
-        tabla(["Lugar", "Artículo", "Proveedor", "Marca", "Presentación", "Costo unitario", f"Precio por {a.BASE}",
-               "Diferencia"], filas, numericas=(5, 6, 7), alto=440)
-
-
-def comparador():
-    seccion("Comparar por artículo", "Elige un artículo para compararlo con los del mismo producto de otros "
-            "proveedores. Se compara contra artículos iguales y, como las presentaciones cambian, el precio va por kilo, "
-            "litro o pieza.", "comparar")
-    comparar_articulo()
+                       orden_r.prov.rank(ascending=False, method="min"), "g_rk_reg", T["acento"], "proveedores")
 
 
 # ──────────────────────────────────────────────────────────────
@@ -2898,9 +2643,7 @@ def vista_proveedor(yo):
 # VISTA DEL PROGRAMA COMPLETO (administrador)
 # ──────────────────────────────────────────────────────────────
 def vista_programa():
-    indice([("resumen", "Resumen"), ("ranking", "Ranking y comparativas"), ("comparar", "Comparar por artículo"),
-            ("proveedores", "Proveedores por rangos"),
-            ("precios", "Rangos de precio"), ("regiones", "Cobertura")]
+    indice([("resumen", "Resumen"), ("ranking", "Ranking y comparativas"), ("regiones", "Cobertura")]
            + ([("compras", "Presupuesto y compras"), ("antiguedad", "Más y menos comprados"),
                ("sincompras", "Existencia y pedido")] if compras is not None else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
@@ -2933,65 +2676,12 @@ def vista_programa():
          l_marca, P7421),
         ("Regiones", "mapa", f"{len(REGIONES)}", "Gerencias regionales", l_reg, P1255_60),
     ])
-    rango_moda = m.rango_art.value_counts()
     lectura_rapida([
-        (P626, "rangos", f"La mayoría de los proveedores está en el rango de <b>{rango_moda.index[0]} artículos</b> "
-                         f"(<b>{rango_moda.iloc[0]}</b> de {N})."),
         (P7421, "mapa", f"<b>{int(m.nacional.sum())}</b> proveedores tienen cobertura nacional y "
                         f"<b>{int((~m.nacional).sum())}</b> son regionales."),
-        (P627, "estrella", f"<b>{escape(prods_m.at[prods_m.prov.idxmax(), 'nombre'])}</b> "
-                           f"es el producto con más proveedores: <b>{prods_m.prov.max()}</b> lo surten."),
     ])
 
     ranking_programa()
-    comparador()
-
-    seccion("Proveedores por rangos", "Cuántos proveedores hay en cada rango de surtido y de cobertura.", "proveedores")
-    a, b = st.columns(2, gap="medium")
-    with a:
-        with tarjeta("Proveedores por rango de artículos", "pa_art", extra=f"{N} proveedores"):
-            barras_rangos(conteo_rangos(m.art, RANGOS_ART), "g_pa_art", "proveedores")
-    with b:
-        with tarjeta("Proveedores por rango de cobertura", "pa_reg", extra=f"{N} proveedores"):
-            c = conteo_rangos(m.regiones, RANGOS_REG)
-            barras_rangos(c[c > 0], "g_pa_reg", "proveedores")
-
-    seccion("Rangos de precio por artículo", "Costo unitario de los artículos que ofrecen dos o más proveedores "
-            "igual y en la misma presentación: del más bajo al más alto.", "precios")
-    resumen = (precios.groupby("GRUPO").agg(NOMBRE=("NOMBRE_GRUPO", "first"), CONT_TXT=("CONT_TXT", "first"),
-                                            PRODUCTO=("PRODUCTO", "first"), BASE=("BASE", "first"),
-                                            n_prov=("CVE", "nunique"), minimo=("minimo", "first"),
-                                            mediana=("mediana", "first"), maximo=("maximo", "first")).reset_index())
-    resumen["ETIQUETA"] = resumen.NOMBRE.str.title() + " · " + resumen.CONT_TXT
-    with tarjeta("Artículos más disputados", "pr_graf", "Los 15 con más proveedores; el rombo es la mediana.",
-                 extra=f"{len(resumen):,} artículos con rango"):
-        leyenda_rangos(con_precio=False)
-        top = resumen.sort_values(["n_prov", "ETIQUETA"], ascending=[False, True]).head(15)
-        grafica_rangos_precio(top, "g_pr_rangos", con_precio=False)
-    st.write("")
-    with tarjeta("Todos los rangos de precio", "pr_tabla", "Busca por artículo, producto o proveedor. Amplitud = "
-                 "cuántas veces el precio más alto es el más bajo.", extra=f"{len(resumen):,} artículos"):
-        ordenado = resumen.sort_values(["PRODUCTO", "ETIQUETA"])
-        # Proveedores y artículos de cada grupo: no se ven en la tabla, pero el buscador los encuentra
-        provs_g = precios.groupby("GRUPO").CVE.agg(lambda s_: sorted(set(s_), key=lambda c: m.at[c, "nombre"]))
-        arts_g = precios.groupby("GRUPO").ARTICULO.agg(lambda s_: " | ".join(sorted(set(s_))))
-        filas = [[escape(x.ETIQUETA) + f"<small>{escape(x.PRODUCTO)}</small>", f"{x.n_prov}",
-                  precio_u(x.minimo, x.BASE), precio_u(x.mediana, x.BASE),
-                  precio_u(x.maximo, x.BASE), f"{x.maximo / x.minimo:.1f}×"]
-                 for x in ordenado.itertuples()]
-        busca = [" | ".join(f"{m.at[c, 'nombre']} {m.at[c, 'razon']} CVE {c}" for c in provs_g[x.GRUPO])
-                 + " | " + arts_g[x.GRUPO] for x in ordenado.itertuples()]
-        prov_cuenta = precios.groupby("CVE").GRUPO.nunique()
-        sugerencias = {
-            "Producto": (ordenado.groupby("PRODUCTO").size().sort_values(ascending=False), "art."),
-            "Proveedor": (pd.Series({m.at[c, "nombre"]: int(v) for c, v in prov_cuenta.items()})
-                          .sort_values(ascending=False), "art."),
-            "Artículo": (ordenado.groupby(ordenado.NOMBRE.str.title()).n_prov.max().sort_values(ascending=False),
-                         "prov."),
-        }
-        tabla(["Artículo", "Proveedores", "Más bajo", "Mediana", "Más alto", "Amplitud"], filas,
-              numericas=(1, 2, 3, 4, 5), alto=420, buscar="Buscar artículo, producto o proveedor…",
-              busca_extra=busca, sugerencias=sugerencias)
 
     seccion("Cobertura regional", "Proveedores y artículos que llegan a cada gerencia regional.", "regiones")
     a, b = st.columns([3, 2], gap="medium")
