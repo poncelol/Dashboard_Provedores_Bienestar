@@ -2784,20 +2784,16 @@ def seccion_cancelados(todos: pd.DataFrame):
     anios = " y ".join(str(a) for a in sorted(todos["AÑO"].unique()))
     seccion("Pedidos cancelados", f"Pedidos de {anios} con situación «Cancelado» en el SIA, elaborados hasta el "
             f"{fecha_larga(todos.FECHA.max())}. El importe es lo que se había pedido.", "cancelados")
-    c1, c2, c3 = st.columns([3, 2, 3], vertical_alignment="center")
-    PROG, TODOS = "Proveedores del programa", "Todos"
-    alcance = c1.segmented_control("Alcance", [PROG, TODOS], default=PROG, key="can_alcance",
-                                   label_visibility="collapsed") or PROG
-    met = c2.segmented_control("Ordenar por", ["Pedidos", "Importe"], default="Pedidos", key="can_met",
+    c1, c2 = st.columns([2, 3], vertical_alignment="center")
+    met = c1.segmented_control("Ordenar por", ["Pedidos", "Importe"], default="Pedidos", key="can_met",
                                label_visibility="collapsed") or "Pedidos"
     col = met.upper()
-    d = todos if alcance == TODOS else todos[todos.CVE.isin(m.index)]
-    nombres = d.groupby("CVE")["PROVEEDOR"].first()
-    nombres = {c: m.at[c, "nombre"] if c in m.index else nombre_corto(n) for c, n in nombres.items()}
+    d = todos[todos.CVE.isin(m.index)]   # solo proveedores del Excel principal (hoja VIGENTES)
+    nombres = {c: m.at[c, "nombre"] for c in d.CVE.unique()}
     if d.empty:
         md(f'<div class="lb-mas">{svg("ok", 16)}No hay pedidos cancelados de los proveedores del programa.</div>')
         return
-    cve = c3.selectbox("Proveedor", [""] + sorted(nombres, key=nombres.get), key=f"can_prov_{alcance}",
+    cve = c2.selectbox("Proveedor", [""] + sorted(nombres, key=nombres.get), key="can_prov",
                        label_visibility="collapsed",
                        format_func=lambda c: "Todos los proveedores" if not c else f"{nombres[c]} · CVE {c}")
 
