@@ -2721,16 +2721,6 @@ def cargar_cancelados():
     return None, aviso
 
 
-@st.cache_data(show_spinner=False)
-def excel_cancelados(d: pd.DataFrame) -> bytes:
-    buf = io.BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as w:
-        d.to_excel(w, index=False, sheet_name="Cancelados")
-        formato_hoja(w.sheets["Cancelados"], [16, 24, 10, 16, 12, 8, 44, 10, 44, 26, 11],
-                     fecha_cols=(4,), color=P7420)
-    return buf.getvalue()
-
-
 def barras_cancelados(d, clave):
     """Barras horizontales de los proveedores (o artículos) con más pedidos cancelados."""
     fig = go.Figure(go.Bar(
@@ -2807,15 +2797,6 @@ def seccion_cancelados(todos: pd.DataFrame):
                       [[f"{lugar(i)} {escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}",
                         f"{x.ARTS:,}"] for i, x in enumerate(prov.itertuples(), 1)],
                       numericas=(1, 2), alto=420, buscar="Buscar proveedor o clave…")
-        hoja = v.sort_values(["FECHA", "PED"], ascending=False)
-        hoja = pd.DataFrame({
-            "REGION": hoja.SIGLA.map(lambda s: REGIONES[s][0] if s in REGIONES else ""),
-            "UNIDAD OPERATIVA": hoja["UNIDAD OPERATIVA"], "PEDIDO": hoja.PEDIDO, "TIPO": hoja.TIPO,
-            "FECHA": hoja.FECHA.dt.date, "CVE": hoja.CVE, "PROVEEDOR": hoja.PROVEEDOR, "ART.": hoja.ART_ID,
-            "ARTICULO": hoja.ARTICULO, "ALMACEN": hoja.ALMACEN, "VOLUMEN": hoja.VOLUMEN})
-        st.download_button("Descargar en Excel", data=lambda: excel_cancelados(hoja), icon=":material/download:",
-                           key="can_xlsx", file_name=f"pedidos_cancelados_{cve or 'todos'}_{hoy:%Y%m%d}.xlsx",
-                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 
     # Complemento de la misma sección (sin número propio): regiones
     md(f'<div class="seccion" id="cancelados-region"><div>'
