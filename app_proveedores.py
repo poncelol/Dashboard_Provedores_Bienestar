@@ -11,6 +11,7 @@ Ejecutar:   streamlit run app_proveedores.py
 Secretos (.streamlit/secrets.toml en tu computadora, o "Settings > Secrets" en Streamlit Community Cloud):
   [onedrive]               link: vínculo del Excel del programa (se vuelve a descargar cada `minutos`)
                            link2, link3: catálogo de artículos (fecha de alta) e importe pedido / surtido
+                           link4: pedidos cancelados (lo genera preparar_cancelados.py)
   [acceso]                 admin = "código"  y  [acceso.proveedores]  "CVE" = "código"
   Sin [acceso] el tablero abre directo en modo administrador (útil para pruebas en tu computadora).
   Los códigos se generan con:   python generar_codigos.py
@@ -57,6 +58,8 @@ MAPA = CARPETA / "mexico_estados.json"
 # descarga, se usan estas copias locales junto a app_proveedores.py.
 LINKS_EXTRA = ["link2", "link3"]
 LOCALES_EXTRA = ["ReporteDeArticulos*.xls*", "ARTICULOS VIGENTES*.xls*"]
+# Pedidos cancelados (link4 o copia local): solo se leen en la vista del programa, los proveedores no los ven
+LOCAL_CANCELADOS = "PEDIDOS CANCELADOS*.xlsx"
 NUEVOS, ANTIGUOS, SIN_FECHA = "Menos de 1 año", "Más de 1 año", "Sin fecha de alta"
 ADMIN = "__admin__"
 MAX_INTENTOS, ESPERA_SEG = 5, 120   # tras 5 códigos equivocados se espera 2 minutos
@@ -2656,10 +2659,256 @@ def vista_proveedor(yo):
 
 
 # ──────────────────────────────────────────────────────────────
+# PEDIDOS CANCELADOS (solo administrador)
+# Un pedido se identifica por región, unidad operativa, año y número: el número se repite entre unidades operativas.
+# ──────────────────────────────────────────────────────────────
+# Un color por región (las vecinas contrastan); sus subregiones van en tonos del mismo color
+COLOR_REGION = {"NOE": "#2E6B9E", "NOR": "#C0392B", "NC": "#5B6C8F", "GLF": "#1E8E7E", "OCC": "#C9A227",
+                "CEN": "#7D4FA8", "OAX": "#D1568A", "MET": "#E08E2B", "PEN": "#4CA64C", "STE": "#8B5A2B",
+                "PSR": "#3FA7C4", "PUE": "#7A8B2A"}
+# Subregión = unidad operativa. Las que no se llaman como su estado:
+UO_ESTADO = {"acayucan": "Veracruz", "orizaba": "Veracruz", "poza rica": "Veracruz", "istmo": "Oaxaca",
+             "mixteca": "Oaxaca", "estado de mexico": "México", "villahermosa": "Tabasco",
+             "tuxtla gutierrez": "Chiapas", "tapachula": "Chiapas"}
+ESTADO_NORM = {norm_txt(e): e for e in ESTADO_REGION}
+
+
+def nombre_uo(t) -> str:
+    """'U.O. SAN LUIS POTOSÍ' -> 'San Luis Potosí'"""
+    t = re.sub(r"^\s*U\.?\s*O\.?\s+", "", str(t)).strip().title()
+    return re.sub(r"\bDe\b", "de", t)
+
+
+def mapa_subregiones(sub: pd.DataFrame, reg_: pd.DataFrame, col, clave, alto=470):
+    """Cada región de su color; cada estado, en un tono más fuerte entre más cancelados suman sus subregiones."""
+    gj = geo_estados()
+    if not gj:
+        st.caption(f"No encontré {MAPA.name}: el mapa no se puede dibujar.")
+        return
+    por_estado = sub.groupby("ESTADO")[col].sum()
+    tope = max(por_estado.max(), 1) if len(por_estado) else 1
+    locs, colores, hover = [], [], []
+    for f in gj["features"]:
+        e = f["properties"]["name"]
+        s = ESTADO_REGION.get(e)
+        locs.append(e)
+        if not s:
+            colores.append(T["otros"])
+            hover.append(f"<b>{e}</b><br>Sin gerencia regional")
+            continue
+        colores.append(alfa(COLOR_REGION[s], round(.22 + .73 * por_estado.get(e, 0) / tope, 3)))
+        subs = sub[sub.ESTADO == e]
+        hover.append(f"<b>{e}</b> · {s} {REGIONES[s][0]}<br>"
+                     + ("<br>".join(f"{escape(x.NOMBRE)}: <b>{x.PEDIDOS:,} pedidos</b> · {dinero(x.IMPORTE)}"
+                                    for x in subs.itertuples()) or "Sin cancelados registrados")
+                     + f"<br>Total de la región: {int(reg_.at[s, 'PEDIDOS']):,} pedidos")
+    n = len(locs)
+    fig = go.Figure(go.Choropleth(
+        geojson=gj, featureidkey="properties.name", locations=locs, z=list(range(n)), zmin=0, zmax=n - 1,
+        colorscale=[[i / (n - 1), c] for i, c in enumerate(colores)], showscale=False, marker_line_color=T["card"],
+        marker_line_width=1.2, customdata=hover, hovertemplate="%{customdata}<extra></extra>"))
+    centros = centros_region()
+    sig = [s for s in REGIONES if s in centros]
+    fig.add_trace(go.Scattergeo(
+        lon=[centros[s][0] for s in sig], lat=[centros[s][1] for s in sig], text=[f"<b>{s}</b>" for s in sig],
+        mode="markers+text", hoverinfo="skip", marker=dict(size=20, color=T["card"], opacity=.8),
+        textfont=dict(family="Inter, sans-serif", size=9.5, color=T["texto"])))
+    fig.update_geos(fitbounds="locations", visible=False, bgcolor="rgba(0,0,0,0)", projection_type="mercator")
+    estilo(fig, alto)
+    fig.update_layout(margin=dict(l=0, r=0, t=0, b=0), dragmode=False)
+    st.plotly_chart(fig, width="stretch", theme=None, key=clave, config={"displayModeBar": False, "scrollZoom": False})
+
+
+@st.cache_data(max_entries=2, show_spinner="Leyendo pedidos cancelados…")
+def leer_cancelados(contenido: bytes) -> pd.DataFrame:
+    """Un renglón por pedido, artículo y almacén, con la sigla de su región y su clave de pedido (PED)."""
+    d = pd.read_excel(io.BytesIO(contenido))
+    faltan = [c for c in ["CVE REGION", "CVE UO", "UNIDAD OPERATIVA", "AÑO", "PEDIDO", "TIPO", "CVE", "PROVEEDOR",
+                          "ART.", "ARTICULO", "ALMACEN", "VOLUMEN", "IMPORTE", "FECHA"] if c not in d]
+    if faltan:
+        raise ValueError("al Excel de cancelados le faltan las columnas " + ", ".join(faltan))
+    d["CVE"], d["ART_ID"] = clave_texto(d["CVE"]), clave_texto(d["ART."])
+    d["SIGLA"] = d["CVE REGION"].map({clave: s for s, (_, clave, _) in REGIONES.items()})
+    d["SUBREGION"] = d["UNIDAD OPERATIVA"].map(nombre_uo)
+    d["PED"] = d[["CVE REGION", "CVE UO", "AÑO", "PEDIDO"]].astype(str).agg("-".join, axis=1)
+    d["IMPORTE"] = pd.to_numeric(d["IMPORTE"], errors="coerce").fillna(0)
+    d["FECHA"] = pd.to_datetime(d["FECHA"], errors="coerce")
+    return d
+
+
+def cargar_cancelados():
+    """(pedidos cancelados o None, aviso). Primero el vínculo link4 y, si falla o no hay, la copia local."""
+    aviso = ""
+    if cfg_od.get("link4"):
+        try:
+            return leer_cancelados(descargar_excel(cfg_od["link4"], bloque)[0]), ""
+        except Exception as e:  # noqa: BLE001
+            aviso = f"OneDrive (link4): {motivo(e)}"
+    for a in sorted(CARPETA.glob(LOCAL_CANCELADOS), reverse=True):
+        try:
+            return leer_cancelados(a.read_bytes()), aviso
+        except Exception as e:  # noqa: BLE001
+            aviso = f"{aviso}; {a.name}: {motivo(e)}".strip("; ")
+    return None, aviso
+
+
+@st.cache_data(show_spinner=False)
+def excel_cancelados(d: pd.DataFrame) -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as w:
+        d.to_excel(w, index=False, sheet_name="Cancelados")
+        formato_hoja(w.sheets["Cancelados"], [16, 24, 10, 16, 12, 8, 44, 10, 44, 26, 11, 16], dinero_cols=(11,),
+                     fecha_cols=(4,), color=P7420)
+    return buf.getvalue()
+
+
+def barras_cancelados(d, col, clave):
+    """Barras horizontales de los proveedores con más cancelaciones (`col`: PEDIDOS o IMPORTE)."""
+    en_dinero = col == "IMPORTE"
+    fig = go.Figure(go.Bar(
+        x=d[col], y=unicas([f"#{i}  {corto(n, 30)}" for i, n in enumerate(d.NOMBRE, 1)]), orientation="h",
+        marker_color=T["acento"], text=[dinero_corto(v) if en_dinero else f"{v:,}" for v in d[col]],
+        textposition="outside", cliponaxis=False, textfont=dict(color=T["texto2"], size=11),
+        customdata=[[n, f"{p:,}", dinero(i)] for n, p, i in zip(d.NOMBRE, d.PEDIDOS, d.IMPORTE)],
+        hovertemplate="<b>%{customdata[0]}</b><br>%{customdata[1]} pedidos cancelados<br>%{customdata[2]}"
+                      "<extra></extra>"))
+    estilo(fig, max(240, 28 * len(d) + 40))
+    fig.update_yaxes(autorange="reversed", gridcolor="rgba(0,0,0,0)", tickfont=dict(size=11, color=T["texto2"]))
+    fig.update_xaxes(visible=False, range=[0, max(d[col].max(), 1) * 1.25])
+    fig.update_layout(margin=dict(t=4, b=4, r=8))
+    mostrar(fig, clave)
+
+
+def seccion_cancelados(todos: pd.DataFrame):
+    """Qué proveedores tienen más pedidos cancelados y, como complemento, en qué regiones se cancelan más."""
+    anios = " y ".join(str(a) for a in sorted(todos["AÑO"].unique()))
+    seccion("Pedidos cancelados", f"Pedidos de {anios} con situación «Cancelado» en el SIA, elaborados hasta el "
+            f"{fecha_larga(todos.FECHA.max())}. El importe es lo que se había pedido.", "cancelados")
+    c1, c2, c3 = st.columns([3, 2, 3], vertical_alignment="center")
+    PROG, TODOS = "Proveedores del programa", "Todos"
+    alcance = c1.segmented_control("Alcance", [PROG, TODOS], default=PROG, key="can_alcance",
+                                   label_visibility="collapsed") or PROG
+    met = c2.segmented_control("Ordenar por", ["Pedidos", "Importe"], default="Pedidos", key="can_met",
+                               label_visibility="collapsed") or "Pedidos"
+    col = met.upper()
+    d = todos if alcance == TODOS else todos[todos.CVE.isin(m.index)]
+    nombres = d.groupby("CVE")["PROVEEDOR"].first()
+    nombres = {c: m.at[c, "nombre"] if c in m.index else nombre_corto(n) for c, n in nombres.items()}
+    if d.empty:
+        md(f'<div class="lb-mas">{svg("ok", 16)}No hay pedidos cancelados de los proveedores del programa.</div>')
+        return
+    cve = c3.selectbox("Proveedor", [""] + sorted(nombres, key=nombres.get), key=f"can_prov_{alcance}",
+                       label_visibility="collapsed",
+                       format_func=lambda c: "Todos los proveedores" if not c else f"{nombres[c]} · CVE {c}")
+
+    def resumen(x, por):
+        return (x.groupby(por).agg(PEDIDOS=("PED", "nunique"), IMPORTE=("IMPORTE", "sum"), ARTS=("ART_ID", "nunique"),
+                                   PROVS=("CVE", "nunique")))
+
+    prov = resumen(d, "CVE").sort_values([col, "IMPORTE"], ascending=False).reset_index()
+    prov["NOMBRE"] = prov.CVE.map(nombres)
+    v = d[d.CVE == cve] if cve else d
+    n_ped, imp = v.PED.nunique(), v.IMPORTE.sum()
+    r = resumen(v, "SIGLA").reindex(list(REGIONES), fill_value=0)
+    lider = r[col].idxmax()
+    md('<div class="kpis cuatro">' + "".join([
+        kpi_html("Pedidos cancelados", f"{n_ped:,}", f"{v.ART_ID.nunique():,} artículos distintos", "alerta", P7420),
+        kpi_html("Importe cancelado", dinero_corto(imp), f"Promedio por pedido: {dinero_corto(imp / n_ped)}", "precio",
+                 P626),
+        kpi_html("Lugar por " + met.lower(), f"#{prov.index[prov.CVE == cve][0] + 1} de {len(prov)}",
+                 "Entre los proveedores con cancelados", "proveedor", P1255) if cve else
+        kpi_html("Proveedores", f"{len(prov):,}", "Con al menos un pedido cancelado", "proveedor", P1255),
+        kpi_html("Región con más", REGIONES[lider][0], f"{r.at[lider, 'PEDIDOS']:,} pedidos · "
+                 f"{dinero_corto(r.at[lider, 'IMPORTE'])}", "mapa", P7421),
+    ]) + "</div>")
+
+    a, b = st.columns([2, 3], gap="medium")
+    if cve:
+        with a, tarjeta("Artículos más cancelados", "can_graf_a", f"{escape(nombres[cve])} · por {met.lower()}."):
+            arts = resumen(v, "ART_ID").sort_values(col, ascending=False).head(12).reset_index()
+            arts["NOMBRE"] = arts.ART_ID.map(v.groupby("ART_ID")["ARTICULO"].first().str.strip().str.capitalize())
+            barras_cancelados(arts, col, "g_can_arts")
+    else:
+        with a, tarjeta("Proveedores con más cancelados", "can_graf", f"Los {min(12, len(prov))} primeros por "
+                        f"{met.lower()}.", extra=f"{len(prov):,} proveedores"):
+            barras_cancelados(prov.head(12), col, "g_can_prov")
+    with b:
+        if cve:
+            ped = (v.groupby("PED").agg(NUM=("PEDIDO", "first"), FECHA=("FECHA", "first"), SIGLA=("SIGLA", "first"),
+                                        UO=("UNIDAD OPERATIVA", "first"), TIPO=("TIPO", "first"),
+                                        ARTS=("ART_ID", "nunique"), IMPORTE=("IMPORTE", "sum"))
+                   .sort_values(["IMPORTE" if col == "IMPORTE" else "FECHA"], ascending=False))
+            with tarjeta("Pedidos cancelados del proveedor", "can_tabla_p", "Del de mayor importe al de menor." if
+                         col == "IMPORTE" else "Los más recientes primero.", extra=f"{len(ped):,} pedidos"):
+                tabla(["Pedido", "Región", "Fecha", "Artículos", "Importe"],
+                      [[f"{x.NUM}<small>{escape(str(x.TIPO).capitalize())}</small>",
+                        f"{x.SIGLA}<small>{escape(str(x.UO))}</small>", fecha_corta(x.FECHA), f"{x.ARTS:,}",
+                        dinero(x.IMPORTE)] for x in ped.itertuples()], numericas=(3, 4), alto=420,
+                      buscar="Buscar pedido, región o unidad operativa…",
+                      busca_extra=[REGIONES[x.SIGLA][0] if x.SIGLA in REGIONES else "" for x in ped.itertuples()])
+        else:
+            with tarjeta("Cancelados por proveedor", "can_tabla", "Elige un proveedor arriba para ver sus pedidos uno "
+                         "por uno.", extra=f"{len(prov):,} proveedores"):
+                tabla(["Proveedor", "Pedidos", "Artículos", "Importe"],
+                      [[f"{lugar(i)} {escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}",
+                        f"{x.ARTS:,}", dinero(x.IMPORTE)] for i, x in enumerate(prov.itertuples(), 1)],
+                      numericas=(1, 2, 3), alto=420, buscar="Buscar proveedor o clave…")
+        hoja = v.sort_values(["FECHA", "PED"], ascending=False)
+        hoja = pd.DataFrame({
+            "REGION": hoja.SIGLA.map(lambda s: REGIONES[s][0] if s in REGIONES else ""),
+            "UNIDAD OPERATIVA": hoja["UNIDAD OPERATIVA"], "PEDIDO": hoja.PEDIDO, "TIPO": hoja.TIPO,
+            "FECHA": hoja.FECHA.dt.date, "CVE": hoja.CVE, "PROVEEDOR": hoja.PROVEEDOR, "ART.": hoja.ART_ID,
+            "ARTICULO": hoja.ARTICULO, "ALMACEN": hoja.ALMACEN, "VOLUMEN": hoja.VOLUMEN, "IMPORTE": hoja.IMPORTE})
+        st.download_button("Descargar en Excel", data=lambda: excel_cancelados(hoja), icon=":material/download:",
+                           key="can_xlsx", file_name=f"pedidos_cancelados_{cve or 'todos'}_{hoy:%Y%m%d}.xlsx",
+                           mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+
+    # Complemento de la misma sección (sin número propio): regiones
+    md(f'<div class="seccion" id="cancelados-region"><div>'
+       f'<h2>Regiones con más pedidos cancelados</h2><p>Gerencia regional que hizo el pedido'
+       f'{" · " + escape(nombres[cve]) if cve else ""}.</p></div></div>')
+    orden = r.sort_values([col, "IMPORTE"], ascending=False)
+    a, b = st.columns([3, 2], gap="medium")
+    sub = resumen(v, ["SIGLA", "SUBREGION"]).sort_values([col, "IMPORTE"], ascending=False).reset_index()
+    sub["NOMBRE"] = sub.SUBREGION
+    _n = sub.SUBREGION.map(norm_txt)
+    sub["ESTADO"] = _n.map(UO_ESTADO).fillna(_n.map(ESTADO_NORM))
+    total = r[col].sum() or 1
+    with a:
+        with tarjeta("Mapa de cancelados", "can_mapa", "Un color por región; el tono más fuerte marca los estados con más "
+                     f"{'pedidos cancelados' if met == 'Pedidos' else 'importe cancelado'}. Pasa el cursor para ver sus "
+                     "subregiones.", extra=[f"{int((r.PEDIDOS > 0).sum())} de {len(REGIONES)} regiones",
+                                            f"{len(sub)} subregiones"]):
+            mapa_subregiones(sub, r, col, "g_can_mapa")
+    with b:
+        with tarjeta("Detalle por región y subregión", "can_tabla_r", f"De más a menos {met.lower()}. Subregión = unidad "
+                     "operativa."):
+            filas, busca = [], []
+            for s, x in orden.iterrows():
+                c = COLOR_REGION[s]
+                filas.append([f'<span style="display:inline-block;width:12px;height:12px;border-radius:3px;background:{c};'
+                              f'margin-right:8px;vertical-align:-1px"></span><b>{s} · {escape(REGIONES[s][0])}</b>',
+                              f"<b>{int(x.PEDIDOS):,}</b>", f"<b>{pct_txt(x[col] / total)}</b>",
+                              f"<b>{dinero(x.IMPORTE)}</b>"])
+                hijas = sub[sub.SIGLA == s]
+                busca.append(" ".join(hijas.NOMBRE))
+                for y in hijas.itertuples():
+                    filas.append([f'<span style="display:inline-block;border-left:3px solid {alfa(c, .55)};margin-left:5px;'
+                                  f'padding-left:12px;font-weight:400">{escape(y.NOMBRE)}</span>', f"{y.PEDIDOS:,}",
+                                  pct_txt(getattr(y, col) / total), dinero(y.IMPORTE)])
+                    busca.append(f"{s} {REGIONES[s][0]}")
+            tabla(["Región / subregión", "Pedidos", "% del total", "Importe"], filas, numericas=(1, 2, 3), alto=430,
+                  buscar="Buscar región o subregión…", busca_extra=busca)
+
+
+# ──────────────────────────────────────────────────────────────
 # VISTA DEL PROGRAMA COMPLETO (administrador)
 # ──────────────────────────────────────────────────────────────
 def vista_programa():
-    indice([("resumen", "Resumen"), ("ranking", "Listado Vigente"), ("regiones", "Cobertura")])
+    cancelados, aviso_can = cargar_cancelados()
+    hay_can = cancelados is not None and not cancelados.empty
+    indice([("resumen", "Resumen"), ("ranking", "Listado Vigente"), ("regiones", "Cobertura")]
+           + ([("cancelados", "Pedidos cancelados")] if hay_can else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
     n_comp = int((prov_por_prod >= 2).sum())
 
@@ -2714,6 +2963,11 @@ def vista_programa():
             filas = [[f"{lugar(lugar_art[s])} <b>{s}</b> · {escape(REGIONES[s][0])}", f"{int(x.art):,}", f"{int(x.prov)}"]
                      for s, x in reg.sort_values(["art", "prov"], ascending=False).iterrows()]
             tabla(["Región", "Artículos", "Proveedores"], filas, numericas=(1, 2))
+
+    if hay_can:
+        seccion_cancelados(cancelados)
+    if aviso_can:
+        st.caption("Pedidos cancelados: " + aviso_can + (" · se usó la copia local." if hay_can else ""))
 
     # Las secciones de compras solo están en el tablero de cada proveedor; aquí se avisa si les faltan datos
     if compras is None:
