@@ -447,6 +447,9 @@ CSS = """
 html, body, .stApp, [class*="css"], button, input, textarea, select {
   font-family: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif; }
 .stApp { background: var(--fondo); color: var(--texto2); }
+/* Todo en mayúsculas (también gráficas y listas desplegables), menos el encabezado y los íconos, que son ligaduras */
+body, button, .stApp button p, input, textarea, select, .stApp svg text { text-transform: uppercase; }
+.st-key-hero, .st-key-hero button, .st-key-hero button p, [data-testid="stIconMaterial"] { text-transform: none !important; }
 .block-container { padding-top: .5rem !important; padding-bottom: 3rem; max-width: 1440px; }
 #MainMenu, footer, [data-testid="stToolbar"], [data-testid="stDecoration"] { display: none !important; }
 header[data-testid="stHeader"] { background: transparent; pointer-events: none; }
@@ -606,7 +609,7 @@ details.kpi-det .pista { font-size: .82rem; color: var(--acento); font-weight: 5
 .buscador .sugerencias li.grupo.primero { margin-top: 0; border-top: none; }
 .buscador .sugerencias li.grupo svg { color: var(--acento); flex-shrink: 0; }
 .buscador .sugerencias li.grupo b { flex: 1; font-weight: 700; }
-.buscador .sugerencias li.grupo em { font-style: normal; font-weight: 600; text-transform: none; letter-spacing: 0;
+.buscador .sugerencias li.grupo em { font-style: normal; font-weight: 600; letter-spacing: 0;
   color: var(--acento); background: rgb(var(--acento-rgb) / .1); border-radius: 999px; padding: 1px 8px; }
 .buscador .sugerencias li.op { padding-left: 30px; cursor: pointer; }
 .buscador .sugerencias li.op span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -730,11 +733,6 @@ details.kpi-det .nombres::-webkit-scrollbar-thumb { background: var(--borde); bo
   border-left: 2px solid rgb(var(--acento-rgb) / .25); }
 
 /* Ranking: lugar, selector de indicador y tarjetas de posición */
-.lugar { display: inline-grid; place-items: center; min-width: 34px; height: 24px; border-radius: 999px; padding: 0 7px;
-  font-size: .76rem; font-weight: 700; background: var(--sutil); color: var(--texto2); border: 1px solid var(--borde); }
-.lugar.l1 { background: #F6E3A6; color: #6b4f00; border-color: #D4A72C; }
-.lugar.l2 { background: #E5E8EC; color: #3f4650; border-color: #A9B1BA; }
-.lugar.l3 { background: #F1D3B8; color: #6b3a10; border-color: #B87333; }
 [data-testid="stButtonGroup"] button { background: var(--card) !important; border-color: var(--borde) !important;
   color: var(--texto2) !important; }
 [data-testid="stButtonGroup"] button[aria-checked="true"], [data-testid="stButtonGroup"] button[aria-pressed="true"],
@@ -751,7 +749,6 @@ details.kpi-det .nombres::-webkit-scrollbar-thumb { background: var(--borde); bo
 .rk .val { font-size: .8rem; color: var(--texto3); }
 @media (max-width: 1100px) { .rk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .tabla th .ordenada { display: inline-flex; align-items: center; gap: 4px; color: var(--acento); font-weight: 700; }
-.tabla td .lugar { margin-left: 6px; height: 20px; min-width: 30px; font-size: .7rem; }
 @media (max-width: 640px) { .rk-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 
 .lb-mas { font-size: .84rem; color: var(--tenue); padding: 10px 0; display: flex; gap: 8px; align-items: center; }
@@ -1165,14 +1162,9 @@ def unicas(etiquetas):
     return salida
 
 
-def lugar(n):
-    n = int(n)
-    return f'<span class="lugar{f" l{n}" if n <= 3 else ""}">#{n}</span>'
-
-
-def barras_ranking(valores, nombres, lugares, clave, color, unidad, colores=None):
-    """Barras horizontales con el lugar delante del nombre. colores: uno por barra (si no, todas en `color`)."""
-    etiquetas = unicas([f"#{int(l)}  {corto(n, 30)}" for l, n in zip(lugares, nombres)])
+def barras_ranking(valores, nombres, clave, color, unidad, colores=None):
+    """Barras horizontales de mayor a menor. colores: uno por barra (si no, todas en `color`)."""
+    etiquetas = unicas([corto(n, 30) for n in nombres])
     fig = go.Figure(go.Bar(
         x=list(valores), y=etiquetas, orientation="h", marker_color=colores or color,
         text=[f"{v:,.0f}" for v in valores], textposition="outside", cliponaxis=False,
@@ -1256,7 +1248,7 @@ def globo_proveedor(c, col, unidad, rk, resaltar, con_nombres, etiqueta):
     v, med, total = m.at[c, col], m[col].median(), m[col].sum()
     lineas = []
     if con_nombres:
-        lineas += [f"<b>{escape(m.at[c, 'nombre'])}</b> · CVE {escape(c)}", f"Lugar #{int(rk[c])} de {N} · "
+        lineas += [f"<b>{escape(m.at[c, 'nombre'].upper())}</b> · CVE {escape(c)}", f"Lugar #{int(rk[c])} de {N} · "
                                                                             f"<b>{v:,} {unidad}</b>"]
     else:   # vista de un proveedor: los demás no se identifican
         lineas += [f"<b>{escape(etiqueta) + ' · ' if c == resaltar else ''}Lugar #{int(rk[c])} de {N}</b>",
@@ -1294,7 +1286,7 @@ def grafica_top(col, unidad, clave, n, resaltar=None, con_nombres=False, etiquet
     def nombre(c):
         if c == resaltar and not con_nombres:
             return f"#{int(rk[c])}  {etiqueta}"
-        return f"#{int(rk[c])}  {corto(m.at[c, 'nombre'], 28)}" if con_nombres else f"#{int(rk[c])}  Proveedor"
+        return corto(m.at[c, "nombre"].upper(), 28) if con_nombres else f"#{int(rk[c])}  Proveedor"
     etiquetas = unicas([("· · ·  " if fuera and c == resaltar else "") + nombre(c) for c in claves])
     vals = [s[c] for c in claves]
     fig = go.Figure(go.Bar(
@@ -1870,7 +1862,7 @@ def ranking_programa():
     with tarjeta("Regiones de más a menos proveedores", "rk_reg", "Los nacionales cuentan en todas las regiones.",
                  extra=f"{len(REGIONES)} regiones"):
         barras_ranking(orden_r.prov.values, [f"{s} · {REGIONES[s][0]}" for s in orden_r.index],
-                       orden_r.prov.rank(ascending=False, method="min"), "g_rk_reg", T["acento"], "proveedores")
+                       "g_rk_reg", T["acento"], "proveedores")
 
 
 # ──────────────────────────────────────────────────────────────
@@ -2724,7 +2716,7 @@ def cargar_cancelados():
 def barras_cancelados(d, clave):
     """Barras horizontales de los proveedores (o artículos) con más pedidos cancelados."""
     fig = go.Figure(go.Bar(
-        x=d.PEDIDOS, y=unicas([f"#{i}  {corto(n, 30)}" for i, n in enumerate(d.NOMBRE, 1)]), orientation="h",
+        x=d.PEDIDOS, y=unicas([corto(n, 25) for n in d.NOMBRE]), orientation="h",
         marker_color=T["acento"], text=[f"{v:,}" for v in d.PEDIDOS],
         textposition="outside", cliponaxis=False, textfont=dict(color=T["texto2"], size=11),
         customdata=[[n, f"{p:,}"] for n, p in zip(d.NOMBRE, d.PEDIDOS)],
@@ -2794,8 +2786,8 @@ def seccion_cancelados(todos: pd.DataFrame):
             with tarjeta("Cancelados por proveedor", "can_tabla", "Elige un proveedor arriba para ver sus pedidos uno "
                          "por uno.", extra=f"{len(prov):,} proveedores"):
                 tabla(["Proveedor", "Pedidos", "Artículos"],
-                      [[f"{lugar(i)} {escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}",
-                        f"{x.ARTS:,}"] for i, x in enumerate(prov.itertuples(), 1)],
+                      [[f"{escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}",
+                        f"{x.ARTS:,}"] for x in prov.itertuples()],
                       numericas=(1, 2), alto=420, buscar="Buscar proveedor o clave…")
 
     # Complemento de la misma sección (sin número propio): regiones
@@ -2892,7 +2884,7 @@ def vista_programa():
     with b:
         with tarjeta("Detalle por región", "pc_tabla", "De la región con más artículos a la que tiene menos. Los "
                      "nacionales cuentan en todas."):
-            filas = [[f"{lugar(lugar_art[s])} <b>{s}</b> · {escape(REGIONES[s][0])}", f"{int(x.art):,}", f"{int(x.prov)}"]
+            filas = [[f"<b>{s}</b> · {escape(REGIONES[s][0])}", f"{int(x.art):,}", f"{int(x.prov)}"]
                      for s, x in reg.sort_values(["art", "prov"], ascending=False).iterrows()]
             tabla(["Región", "Artículos", "Proveedores"], filas, numericas=(1, 2))
 
