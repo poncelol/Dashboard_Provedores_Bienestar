@@ -2772,23 +2772,22 @@ def seccion_cancelados(todos: pd.DataFrame):
     with b:
         if cve:
             ped = (v.groupby("PED").agg(NUM=("PEDIDO", "first"), FECHA=("FECHA", "first"), SIGLA=("SIGLA", "first"),
-                                        UO=("UNIDAD OPERATIVA", "first"), TIPO=("TIPO", "first"),
-                                        ARTS=("ART_ID", "nunique"))
+                                        UO=("UNIDAD OPERATIVA", "first"), TIPO=("TIPO", "first"))
                    .sort_values("FECHA", ascending=False))
             with tarjeta("Pedidos cancelados del proveedor", "can_tabla_p", "Los más recientes primero.", extra=f"{len(ped):,} pedidos"):
-                tabla(["Pedido", "Región", "Fecha", "Artículos"],
+                tabla(["Pedido", "Región", "Fecha"],
                       [[f"{x.NUM}<small>{escape(str(x.TIPO).capitalize())}</small>",
-                        f"{x.SIGLA}<small>{escape(str(x.UO))}</small>", fecha_corta(x.FECHA), f"{x.ARTS:,}"]
-                       for x in ped.itertuples()], numericas=(3,), alto=420,
+                        f"{x.SIGLA}<small>{escape(str(x.UO))}</small>", fecha_corta(x.FECHA)]
+                       for x in ped.itertuples()], alto=420,
                       buscar="Buscar pedido, región o unidad operativa…",
                       busca_extra=[REGIONES[x.SIGLA][0] if x.SIGLA in REGIONES else "" for x in ped.itertuples()])
         else:
             with tarjeta("Cancelados por proveedor", "can_tabla", "Elige un proveedor arriba para ver sus pedidos uno "
                          "por uno.", extra=f"{len(prov):,} proveedores"):
-                tabla(["Proveedor", "Pedidos", "Artículos"],
-                      [[f"{escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}",
-                        f"{x.ARTS:,}"] for x in prov.itertuples()],
-                      numericas=(1, 2), alto=420, buscar="Buscar proveedor o clave…")
+                tabla(["Proveedor", "Pedidos"],
+                      [[f"{escape(x.NOMBRE)}<small>CVE {escape(x.CVE)}</small>", f"{x.PEDIDOS:,}"]
+                       for x in prov.itertuples()],
+                      numericas=(1,), alto=420, buscar="Buscar proveedor o clave…")
 
     # Complemento de la misma sección (sin número propio): regiones
     md(f'<div class="seccion" id="cancelados-region"><div>'
