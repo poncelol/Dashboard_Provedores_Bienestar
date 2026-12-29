@@ -2816,46 +2816,12 @@ def seccion_cancelados(todos: pd.DataFrame):
 
 
 # ──────────────────────────────────────────────────────────────
-# ARTÍCULOS SURTIDOS POR PROVEEDOR (solo administrador)
-# El reporte de importes (link3) no trae número de pedidos, solo el importe pedido y surtido de cada artículo: aquí se
-# cuentan artículos y se muestra el porcentaje surtido, nunca importes.
-# ──────────────────────────────────────────────────────────────
-def seccion_surtidos():
-    seccion("Artículos surtidos por proveedor", "Según el importe pedido y surtido de cada artículo en 2026: "
-            "<b>con pedido</b> = tiene importe pedido; <b>surtido</b> = tiene importe surtido.", "surtidos")
-    d = compras.assign(CON=compras.PEDIDO > 0, SURT=compras.SURTIDO > 0)
-    d["FALTA"] = d.CON & ~d.SURT
-    p = d.groupby("CVE").agg(ARTS=("ART_ID", "size"), CON=("CON", "sum"), SURT=("SURT", "sum"), FALTA=("FALTA", "sum"),
-                             PEDIDO=("PEDIDO", "sum"), SURTIDO=("SURTIDO", "sum")).reset_index()
-    p["NOMBRE"] = p.CVE.map(m.nombre)
-    p["PCT"] = (p.SURTIDO / p.PEDIDO).where(p.PEDIDO > 0)
-    p = p.sort_values(["SURT", "PCT", "NOMBRE"], ascending=[False, False, True])
-    md('<div class="kpis">' + "".join([
-        kpi_html("Artículos surtidos", f"{int(p.SURT.sum()):,}", f"De {len(d):,} artículos vigentes", "ok", P626),
-        kpi_html("Artículos sin surtir", f"{int(p.FALTA.sum()):,}", "Artículos con pedido y nada surtido", "alerta", P7420),
-        kpi_html("Proveedores con surtido", f"{int((p.SURT > 0).sum()):,}", f"De {len(p):,} proveedores", "proveedor",
-                 P1255),
-    ]) + "</div>")
-    a, b = st.columns([2, 3], gap="medium")
-    top = p[p.SURT > 0].head(12)
-    with a, tarjeta("Proveedores con más artículos surtidos", "sur_graf", f"Los {len(top)} primeros."):
-        barras_ranking(top.SURT.values, top.NOMBRE.tolist(), "g_sur_prov", T["acento"], "artículos surtidos")
-    with b, tarjeta("Surtido por proveedor", "sur_tabla", "% surtido = qué parte del importe pedido se surtió.",
-                    extra=f"{len(p):,} proveedores"):
-        tabla(["Proveedor", "Con pedido", "Surtidos", "Sin surtir", "% surtido"],
-              [[f"{escape(x.NOMBRE)}<small>CVE {escape(x.CVE)} · {x.ARTS:,} vigentes</small>", f"{x.CON:,}",
-                f"{x.SURT:,}", f"{x.FALTA:,}", pct_txt(x.PCT)] for x in p.itertuples()],
-              numericas=(1, 2, 3, 4), alto=420, buscar="Buscar proveedor o clave…")
-
-
-# ──────────────────────────────────────────────────────────────
 # VISTA DEL PROGRAMA COMPLETO (administrador)
 # ──────────────────────────────────────────────────────────────
 def vista_programa():
     cancelados, aviso_can = cargar_cancelados()
     hay_can = cancelados is not None and not cancelados.empty
     indice([("resumen", "Resumen"), ("ranking", "Artículos por proveedor"), ("regiones", "Cobertura")]
-           + ([("surtidos", "Artículos surtidos")] if compras is not None else [])
            + ([("cancelados", "Pedidos cancelados")] if hay_can else []))
     seccion("Resumen", "El programa de un vistazo.", "resumen")
     n_comp = int((prov_por_prod >= 2).sum())
@@ -2878,15 +2844,6 @@ def vista_programa():
     lider = prods_marcas.iloc[0]
     l_reg = [(f"{s} · {REGIONES[s][0]}", f"{int(reg.at[s, 'prov'])} proveedores · {int(reg.at[s, 'art']):,} art.")
              for s in REGIONES]
-    # Artículos surtidos (importe surtido > 0) de cada proveedor, de más a menos
-    r_surt = []
-    if compras is not None:
-        surt = compras.assign(S=compras.SURTIDO > 0).groupby("CVE").S.agg(["sum", "size"])
-        surt["nombre"] = m.nombre.reindex(surt.index)
-        surt = surt.sort_values(["sum", "nombre"], ascending=[False, True])
-        r_surt = [("Artículos surtidos", "ok", f"{int(surt['sum'].sum()):,}",
-                   f"{int((surt['sum'] > 0).sum())} proveedores con surtido",
-                   [(n, f"{int(s_):,} de {t:,} art.") for s_, t, n in surt.itertuples(index=False)], P626)]
     listados([
         ("Proveedores", "proveedor", f"{N:,}", f"{int(m.nacional.sum())} con cobertura nacional", l_prov, P626),
         ("Productos", "producto", f"{unicos.PROD.nunique():,}", f"{n_comp} con dos o más proveedores", l_prod, P7420),
@@ -2895,7 +2852,6 @@ def vista_programa():
         ("Marcas", "marca", f"{unicos.MARCA.nunique():,}", f"Producto con más marcas:{escape(str(lider.nombre))} ({lider.marcas:,})",
          l_marca, P7421),
         ("Regiones", "mapa", f"{len(REGIONES)}", "Gerencias regionales", l_reg, P1255_60),
-        *r_surt,
     ])
     lectura_rapida([
         (P7421, "mapa", f"<b>{int(m.nacional.sum())}</b> proveedores tienen cobertura nacional y "
@@ -2921,9 +2877,6 @@ def vista_programa():
             filas = [[f"<b>{s}</b> · {escape(REGIONES[s][0])}", f"{int(x.art):,}", f"{int(x.prov)}"]
                      for s, x in reg.sort_values(["art", "prov"], ascending=False).iterrows()]
             tabla(["Región", "Artículos", "Proveedores"], filas, numericas=(1, 2))
-
-    if compras is not None:
-        seccion_surtidos()
 
     if hay_can:
         seccion_cancelados(cancelados)
