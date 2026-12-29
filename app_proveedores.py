@@ -4,7 +4,7 @@ Subgerencia de Abarrotes · Alimentación para el Bienestar
 
 Tablero para exposición: cada proveedor entra con su código y ve su información (surtido, precios dentro del
 rango del mercado, cobertura y artículos). Las comparaciones son por rangos y nunca muestran el nombre de otro
-proveedor. Con el código de administrador se ve todo el programa y se puede abrir el tablero de cualquier proveedor.
+proveedor. Con el código de administrador se ve todo el programa.
 
 Ejecutar:   streamlit run app_proveedores.py
 
@@ -1689,7 +1689,7 @@ def entrar(codigo: str) -> bool:
 
 
 def salir():
-    for k in ["usuario", "ver", "resaltar"]:
+    for k in ["usuario", "resaltar"]:
         st.session_state.pop(k, None)
 
 
@@ -1741,17 +1741,8 @@ if usuario != ADMIN and usuario not in m.index:
                "Comunícate con la Subgerencia de Abarrotes.", icon=":material/info:")
     st.stop()
 
-# El administrador puede ver el programa completo o abrir el tablero de un proveedor
-if usuario == ADMIN:
-    with st.container(border=True, key="card_ver"):
-        c1, c2 = st.columns([2, 3], vertical_alignment="center")
-        md('<div class="card-h" style="border:none;margin:0;padding:12px 0"><div><h2>Vista de administrador</h2>'
-           '<p>Elige un proveedor para ver su tablero tal como él lo ve, o deja «Todo el programa».</p></div></div>', c1)
-        opciones = [""] + sorted(m.index, key=lambda c: m.at[c, "nombre"])
-        yo = c2.selectbox("Proveedor", opciones, key="ver", label_visibility="collapsed",
-                          format_func=lambda c: "Todo el programa" if not c else f"{m.at[c, 'nombre']} · CVE {c}") or None
-else:
-    yo = usuario
+# El administrador ve el programa completo; cada proveedor, solo su tablero
+yo = None if usuario == ADMIN else usuario
 
 _secciones = []
 
@@ -2887,6 +2878,15 @@ def vista_programa():
     lider = prods_marcas.iloc[0]
     l_reg = [(f"{s} · {REGIONES[s][0]}", f"{int(reg.at[s, 'prov'])} proveedores · {int(reg.at[s, 'art']):,} art.")
              for s in REGIONES]
+    # Artículos surtidos (importe surtido > 0) de cada proveedor, de más a menos
+    r_surt = []
+    if compras is not None:
+        surt = compras.assign(S=compras.SURTIDO > 0).groupby("CVE").S.agg(["sum", "size"])
+        surt["nombre"] = m.nombre.reindex(surt.index)
+        surt = surt.sort_values(["sum", "nombre"], ascending=[False, True])
+        r_surt = [("Artículos surtidos", "ok", f"{int(surt['sum'].sum()):,}",
+                   f"{int((surt['sum'] > 0).sum())} proveedores con surtido",
+                   [(n, f"{int(s_):,} de {t:,} art.") for s_, t, n in surt.itertuples(index=False)], P626)]
     listados([
         ("Proveedores", "proveedor", f"{N:,}", f"{int(m.nacional.sum())} con cobertura nacional", l_prov, P626),
         ("Productos", "producto", f"{unicos.PROD.nunique():,}", f"{n_comp} con dos o más proveedores", l_prod, P7420),
@@ -2895,6 +2895,7 @@ def vista_programa():
         ("Marcas", "marca", f"{unicos.MARCA.nunique():,}", f"Producto con más marcas:{escape(str(lider.nombre))} ({lider.marcas:,})",
          l_marca, P7421),
         ("Regiones", "mapa", f"{len(REGIONES)}", "Gerencias regionales", l_reg, P1255_60),
+        *r_surt,
     ])
     lectura_rapida([
         (P7421, "mapa", f"<b>{int(m.nacional.sum())}</b> proveedores tienen cobertura nacional y "
