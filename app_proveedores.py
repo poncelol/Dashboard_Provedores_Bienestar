@@ -1704,7 +1704,7 @@ with st.container(key="hero", horizontal=True, vertical_alignment="top", gap="me
     md(f'<div class="hero"><div class="marca">{LOGO}<span class="sep"></span>'
        f'<div class="gob">Alimentación para el Bienestar</div></div>'
        f'<h1>Tablero de Proveedores</h1>'
-       f'<div class="gerencia">Programa de Abasto Rural 2026 · Dirección Comercial</div>'
+       f'<div class="gerencia">Programa de Abasto Rural 2027 · Dirección Comercial</div>'
        f'<div class="subgerencia">Subgerencia de Abarrotes</div>'
        f'<div class="fecha">Información al {fecha_larga(hoy)} · {origen}</div></div>')
     with st.container(key="controles", width="content", gap="small"):
